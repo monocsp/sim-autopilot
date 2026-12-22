@@ -1,0 +1,349 @@
+"""로컬 웹 화면의 서버. 이 컴퓨터(127.0.0.1)에서만 접속할 수 있다."""
+
+from __future__ import annotations
+
+import json
+import tempfile
+import threading
+import webbrowser
+from dataclasses import replace
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from importlib import resources
+from pathlib import Path
+from urllib.parse import parse_qs, unquote, urlparse
+
+from . import flow as flowmod, loops as loopmod, selectors as sel
+from .errors import SimapError
+from .loops import ACTIVE, Loop, Workspace
+from .runner import Runner
+
+
+class App:
+    def __init__(self, ws: Workspace, backend):
+        self.ws = ws
+        self.backend = backend
+        self.udid: str | None = None
+        self.input_lock = threading.Lock()  # 시뮬레이터 조작은 한 번에 하나씩
+
+    # 기기
+    def device(self) -> dict:
+        devices = self.backend.devices()
+        if self.udid:
+            for d in devices:
+                if d["udid"] == self.udid and d["booted"]:
+                    return d
+            self.udid = None
+        device = loopmod.resolve_device(self.backend, None)
+        self.udid = device["udid"]
+        return device
+
+    def busy_with(self, udid: str) -> str | None:
+        holder = loopmod.DeviceLock(udid, "").holder()
+        return holder.get("owner") if holder else None
+
+    # 조회
+    def state(self) -> dict:
+        devices = self.backend.devices()
+        booted = [d for d in devices if d["booted"]]
+        if self.udid not in [d["udid"] for d in booted]:
+            self.udid = booted[0]["udid"] if len(booted) == 1 else None
+        flows = []
+        for name in self.ws.flow_names():
+            try:
+                f = self.ws.load_flow(name)
+                flows.append({"name": name, "steps": len(f.steps), "app": f.app})
+            except SimapError as e:
+                flows.append({"name": name, "error": str(e)})
+        loops, loops_error = [], None
+        try:
+            for loop in self.ws.loops().values():
+                item = loop.to_dict()
+                if loop.until:
+                    item["until_text"] = flowmod.condition_label(loop.until)
+                item["run"] = self.ws.latest_run(loop.name)
+                loops.append(item)
+        except SimapError as e:
+            loops_error = str(e)
+        return {
+            "workspace": str(self.ws.root),
+            "devices": sorted(devices, key=lambda d: (not d["booted"], d["os"], d["name"])),
+            "device": self.udid,
+            "busy": self.busy_with(self.udid) if self.udid else None,
+            "flows": flows,
+            "loops": loops,
+            "loops_error": loops_error,
+        }
+
+    def elements(self) -> dict:
+        device = self.device()
+        screen = self.backend.screen(device["udid"])
+        items = []
+        for el in screen.elements:
+            cx, cy = el.center
+            if not (0 <= cx <= screen.w and 0 <= cy <= screen.h):
+                continue
+            s = sel.suggest(el, screen)
+            items.append({**el.to_dict(), "selector": s, "selector_text": sel.describe(s),
+                          "stability": sel.stability(s)})
+        return {"w": screen.w, "h": screen.h, "elements": items, "busy": self.busy_with(device["udid"])}
+
+    def screenshot(self) -> bytes:
+        device = self.device()
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "screen.png"
+            self.backend.screenshot(device["udid"], str(path))
+            return path.read_bytes()
+
+    # 조작
+    def act(self, body: dict) -> dict:
+        step = flowmod.parse_step(body.get("step"))
+        result = {"step": step, "label": flowmod.label(step)}
+        if step["do"] in flowmod.TARGET_KINDS:
+            result["stability"] = sel.stability(step["target"])
+        if body.get("dry"):
+            return result
+        device = self.device()
+        owner = self.busy_with(device["udid"])
+        if owner:
+            raise SimapError(f"'{owner}'이(가) 실행 중이라 지금은 조작할 수 없습니다. 먼저 멈추세요")
+        app = body.get("app") or None
+        if step["do"] in ("launch", "terminate") and not step.get("app") and not app:
+            raise SimapError("먼저 오른쪽에서 앱을 고르세요")
+        with self.input_lock:
+            Runner(self.backend, device["udid"]).run_step(
+                step, app=app, timeout=float(body.get("timeout", 5))
+            )
+        return result
+
+    def select_device(self, body: dict) -> dict:
+        device = loopmod.resolve_device(self.backend, body.get("udid"))
+        if not device["booted"]:
+            self.backend.boot(device["udid"])
+        self.udid = device["udid"]
+        return {"device": self.udid}
+
+    def install(self, body: dict) -> dict:
+        device = self.device()
+        bundle = self.backend.install(device["udid"], str(body.get("path", "")).strip())
+        return {"bundle": bundle}
+
+    # 플로우
+    def get_flow(self, name: str) -> dict:
+        return self.ws.load_flow(name).to_dict()
+
+    def _flow_from_body(self, name: str, body: dict) -> flowmod.Flow:
+        return flowmod.flow_from_dict(
+            flowmod.check_name(name, "플로우 이름"),
+            {"app": body.get("app") or None, "steps": body.get("steps") or [],
+             "timeout": body.get("timeout", 10)},
+        )
+
+    def put_flow(self, name: str, body: dict) -> dict:
+        flow = self._flow_from_body(name, body)
+        if body.get("create") and name in self.ws.flow_names():
+            raise SimapError(f"'{name}' 플로우가 이미 있습니다. 다른 이름을 쓰세요")
+        self.ws.save_flow(flow)
+        return flow.to_dict()
+
+    def run_flow_once(self, name: str, body: dict) -> dict:
+        """저장하지 않은 스텝도 그대로 1회 실행해 볼 수 있다."""
+        flow = self._flow_from_body(name, body) if "steps" in body else self.ws.load_flow(name)
+        loop = Loop(name="", flow=flow.name, device=self.device()["udid"], times=1)
+        return loopmod.start(self.ws, self.backend, loop, flow=flow, background=True)
+
+    # 루프
+    def put_loop(self, name: str, body: dict) -> dict:
+        doc = {k: body[k] for k in ("flow", "device", "times", "until", "max_minutes", "pause", "on_fail")
+               if body.get(k) not in (None, "")}
+        loop = loopmod.loop_from_doc(name, doc)
+        old_name = body.get("rename_from")
+        if old_name and old_name != name:
+            self.ws.get_loop(old_name)
+            if name in self.ws.loops():
+                raise SimapError(f"'{name}' 루프가 이미 있습니다")
+            self.ws.save_loop(loop, replace=False)
+            self.ws.delete_loop(old_name)
+        else:
+            self.ws.save_loop(loop, replace=not body.get("create"))
+        return loop.to_dict()
+
+    def copy_loop(self, name: str, body: dict) -> dict:
+        src = self.ws.get_loop(name)
+        new = replace(src, name=flowmod.check_name(body.get("new_name", ""), "루프 이름"))
+        self.ws.save_loop(new, replace=False)
+        return new.to_dict()
+
+    def start_loop(self, name: str) -> dict:
+        return loopmod.start(self.ws, self.backend, self.ws.get_loop(name), background=True)
+
+    def stop_run(self, run_id: str, body: dict) -> dict:
+        loopmod.request_stop(self.ws, run_id, body.get("mode", "after"))
+        return self.ws.read_run(run_id)
+
+    def run_detail(self, run_id: str, after: int) -> dict:
+        return {"state": self.ws.read_run(run_id), "events": self.ws.events(run_id, after)}
+
+
+def make_handler(app: App, port: int):
+    hosts = {f"127.0.0.1:{port}", f"localhost:{port}"}
+    index = resources.files("simap").joinpath("web/index.html")
+
+    class Handler(BaseHTTPRequestHandler):
+        server_version = "simap"
+
+        def log_message(self, *args):
+            pass
+
+        def _send(self, code: int, body: bytes, ctype: str) -> None:
+            self.send_response(code)
+            self.send_header("Content-Type", ctype)
+            self.send_header("Content-Length", str(len(body)))
+            self.send_header("Cache-Control", "no-store")
+            self.end_headers()
+            self.wfile.write(body)
+
+        def _json(self, data, code: int = 200) -> None:
+            self._send(code, json.dumps(data, ensure_ascii=False).encode(), "application/json; charset=utf-8")
+
+        def _body(self) -> dict:
+            length = int(self.headers.get("Content-Length") or 0)
+            if length > 2_000_000:
+                raise SimapError("요청이 너무 큽니다")
+            raw = self.rfile.read(length) if length else b"{}"
+            try:
+                data = json.loads(raw or b"{}")
+            except ValueError as e:
+                raise SimapError("요청을 읽을 수 없습니다") from e
+            if not isinstance(data, dict):
+                raise SimapError("요청을 읽을 수 없습니다")
+            return data
+
+        def _route(self, method: str) -> None:
+            # 다른 사이트가 이 서버로 요청을 보내 시뮬레이터를 조작하지 못하게 한다
+            if self.headers.get("Host") not in hosts:
+                return self._json({"error": "허용되지 않은 주소입니다"}, 403)
+            if method != "GET" and self.headers.get("X-Simap") != "1":
+                return self._json({"error": "허용되지 않은 요청입니다"}, 403)
+            url = urlparse(self.path)
+            parts = [unquote(p) for p in url.path.strip("/").split("/") if p]
+            query = parse_qs(url.query)
+            try:
+                if method == "GET" and not parts:
+                    return self._send(200, index.read_bytes(), "text/html; charset=utf-8")
+                if parts == ["favicon.ico"]:
+                    return self._send(204, b"", "image/x-icon")
+                if not parts or parts[0] != "api":
+                    return self._json({"error": "없는 주소입니다"}, 404)
+                result = self._api(method, parts[1:], query)
+                if isinstance(result, tuple):
+                    return self._send(200, result[0], result[1])
+                return self._json(result if result is not None else {"ok": True})
+            except SimapError as e:
+                return self._json({"error": str(e)}, 400)
+            except Exception as e:  # 서버가 죽지 않고 화면에 오류를 보여 주도록
+                return self._json({"error": f"예상하지 못한 오류: {type(e).__name__}: {e}"}, 500)
+
+        def _api(self, method: str, p: list[str], query: dict):
+            m = (method, *p[:1])
+            if m == ("GET", "state"):
+                return app.state()
+            if m == ("GET", "elements"):
+                return app.elements()
+            if m == ("GET", "screen.png"):
+                return (app.screenshot(), "image/png")
+            if m == ("GET", "apps"):
+                return {"apps": [a for a in app.backend.apps(app.device()["udid"]) if a["user"]]}
+            if m == ("POST", "act"):
+                return app.act(self._body())
+            if m == ("POST", "device"):
+                return app.select_device(self._body())
+            if m == ("POST", "install"):
+                return app.install(self._body())
+            if p[:1] == ["flows"] and len(p) >= 2:
+                name = p[1]
+                if method == "GET" and len(p) == 2:
+                    return app.get_flow(name)
+                if method == "PUT" and len(p) == 2:
+                    return app.put_flow(name, self._body())
+                if method == "DELETE" and len(p) == 2:
+                    return app.ws.delete_flow(name)
+                if method == "POST" and p[2:] == ["run"]:
+                    return app.run_flow_once(name, self._body())
+            if p[:1] == ["loops"] and len(p) >= 2:
+                name = p[1]
+                if method == "PUT" and len(p) == 2:
+                    return app.put_loop(name, self._body())
+                if method == "DELETE" and len(p) == 2:
+                    return app.ws.delete_loop(name)
+                if method == "POST" and p[2:] == ["copy"]:
+                    return app.copy_loop(name, self._body())
+                if method == "POST" and p[2:] == ["start"]:
+                    return app.start_loop(name)
+                if method == "GET" and p[2:] == ["runs"]:
+                    return {"runs": app.ws.runs(name, limit=10)}
+            if p[:1] == ["runs"] and len(p) >= 2:
+                run_id = p[1]
+                if method == "GET" and len(p) == 2:
+                    after = query.get("after", ["0"])[0]
+                    if not after.isdigit():
+                        raise SimapError("after는 0 이상의 정수여야 합니다")
+                    return app.run_detail(run_id, int(after))
+                if method == "POST" and p[2:] == ["stop"]:
+                    return app.stop_run(run_id, self._body())
+                if method == "GET" and len(p) == 4 and p[2] == "file":
+                    fname = p[3]
+                    if "/" in fname or not fname.endswith(".png"):
+                        raise SimapError("볼 수 없는 파일입니다")
+                    path = app.ws.run_dir(run_id) / fname
+                    if not path.exists():
+                        raise SimapError("파일이 없습니다")
+                    return (path.read_bytes(), "image/png")
+            raise SimapError("없는 주소입니다")
+
+        def do_GET(self):
+            self._route("GET")
+
+        def do_POST(self):
+            self._route("POST")
+
+        def do_PUT(self):
+            self._route("PUT")
+
+        def do_DELETE(self):
+            self._route("DELETE")
+
+    return Handler
+
+
+def make_server(ws: Workspace, backend, port: int = 8765) -> ThreadingHTTPServer:
+    app = App(ws, backend)
+    last_error = None
+    for candidate in range(port, port + 20):
+        try:
+            server = ThreadingHTTPServer(("127.0.0.1", candidate), make_handler(app, candidate))
+            server.daemon_threads = True
+            return server
+        except OSError as e:
+            last_error = e
+    raise SimapError(f"{port}번부터 20개 포트가 모두 사용 중입니다: {last_error}")
+
+
+def serve(ws: Workspace, backend, *, port: int = 8765, open_browser: bool = True) -> int:
+    server = make_server(ws, backend, port)
+    url = f"http://127.0.0.1:{server.server_address[1]}"
+    print(f"simap 화면: {url}")
+    print(f"작업 폴더: {ws.root}")
+    print("끝내려면 Ctrl-C. 백그라운드로 시작한 루프는 이 화면을 닫아도 계속 돕니다.")
+    if open_browser:
+        threading.Timer(0.3, webbrowser.open, args=(url,)).start()
+    try:
+        server.serve_forever()
+    except KeyboardInterrupt:
+        print()
+        active = [r for r in ws.runs(limit=20) if r["status"] in ACTIVE]
+        if active:
+            names = ", ".join(r["loop"] or r["flow"] for r in active)
+            print(f"아직 도는 실행: {names}. 멈추려면 `simap stop 이름`")
+    finally:
+        server.server_close()
+    return 0
