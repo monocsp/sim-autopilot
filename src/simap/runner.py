@@ -1,0 +1,188 @@
+"""플로우 한 번을 실행한다.
+
+요소를 찾는 일은 제한 시간 안에서 되풀이하지만, 탭이나 입력 같은 동작 자체는
+한 번만 보낸다. 동작이 먹혔는지 모르는 상태에서 다시 누르면 결제나 등록처럼
+두 번 눌리면 안 되는 버튼이 두 번 눌릴 수 있기 때문이다.
+"""
+
+from __future__ import annotations
+
+import json
+import time
+from pathlib import Path
+from typing import Callable
+
+from . import selectors as sel
+from .errors import Ambiguous, Cancelled, NotFound, SimapError, StepFailed
+from .flow import DIRECTIONS, Flow, label
+
+
+class _NotYet(SimapError):
+    pass
+
+
+class Runner:
+    def __init__(
+        self,
+        backend,
+        udid: str,
+        *,
+        on_event: Callable[[dict], None] | None = None,
+        stop: Callable[[], str | None] | None = None,
+        poll: float = 0.4,
+        settle: float = 0.3,
+        launch_settle: float = 1.0,
+        clock: Callable[[], float] = time.monotonic,
+        sleep: Callable[[float], None] = time.sleep,
+    ):
+        self.backend = backend
+        self.udid = udid
+        self.on_event = on_event or (lambda e: None)
+        self.stop = stop or (lambda: None)
+        self.poll = poll
+        self.settle = settle
+        self.launch_settle = launch_settle
+        self.clock = clock
+        self._sleep = sleep
+
+    # 중단을 바로 알아채도록 긴 대기를 잘게 나눈다
+    def pause(self, seconds: float, *, any_stop: bool = False) -> None:
+        end = self.clock() + seconds
+        while True:
+            mode = self.stop()
+            if mode == "now" or (any_stop and mode):
+                raise Cancelled("중단 요청으로 멈췄습니다")
+            left = end - self.clock()
+            if left <= 0:
+                return
+            self._sleep(min(left, 0.2))
+
+    def _wait(self, fn, timeout: float):
+        deadline = self.clock() + timeout
+        while True:
+            if self.stop() == "now":
+                raise Cancelled("중단 요청으로 멈췄습니다")
+            try:
+                return fn(self.backend.screen(self.udid))
+            except (NotFound, Ambiguous, _NotYet) as e:
+                last = e
+            if self.clock() >= deadline:
+                raise SimapError(f"{last} ({timeout:g}초 기다림)")
+            self.pause(self.poll)
+
+    def check(self, condition: dict) -> bool:
+        """조건이 지금 참인지 기다리지 않고 확인한다."""
+        screen = self.backend.screen(self.udid)
+        kind = condition["do"]
+        if kind == "wait_visible":
+            return sel.is_visible(screen, condition["target"])
+        if kind == "wait_gone":
+            return not sel.is_visible(screen, condition["target"])
+        if kind == "expect_text":
+            if not sel.is_visible(screen, condition["target"]):
+                return False
+            return _text_matches(sel.resolve(screen, condition["target"]), condition)
+        raise SimapError(f"조건으로 쓸 수 없는 동작: {kind}")
+
+    def run_step(self, step: dict, *, app: str | None = None, timeout: float = 10.0) -> None:
+        kind = step["do"]
+        wait = step.get("timeout", timeout)
+        b, udid = self.backend, self.udid
+
+        if kind == "launch":
+            b.launch(udid, step.get("app") or app)
+            self.pause(self.launch_settle)
+        elif kind == "terminate":
+            b.terminate(udid, step.get("app") or app)
+        elif kind in ("tap", "long_press"):
+            x, y = self._wait(lambda s: sel.resolve_point(s, step["target"]), wait)
+            b.tap(udid, x, y, hold=step.get("seconds") if kind == "long_press" else None)
+            self.pause(self.settle)
+        elif kind == "type":
+            b.type(udid, step["text"])
+            self.pause(self.settle)
+        elif kind == "swipe":
+            screen = b.screen(udid)
+            start, end = (
+                DIRECTIONS[step["direction"]] if "direction" in step else (step["from"], step["to"])
+            )
+            b.swipe(
+                udid,
+                start[0] * screen.w, start[1] * screen.h,
+                end[0] * screen.w, end[1] * screen.h,
+                step["seconds"],
+            )
+            self.pause(self.settle)
+        elif kind == "wait_visible":
+            self._wait(lambda s: sel.resolve_point(s, step["target"]), wait)
+        elif kind == "wait_gone":
+            def gone(screen):
+                if sel.is_visible(screen, step["target"]):
+                    raise _NotYet(f"{sel.describe(step['target'])} 요소가 아직 화면에 있습니다")
+            self._wait(gone, wait)
+        elif kind == "expect_text":
+            def text_ok(screen):
+                el = sel.resolve(screen, step["target"])
+                if not _text_matches(el, step):
+                    shown = " / ".join(f"“{t}”" for t in (el.label, el.value) if t is not None)
+                    raise _NotYet(f"화면의 글자는 {shown}입니다")
+            self._wait(text_ok, wait)
+        elif kind == "sleep":
+            self.pause(step["seconds"])
+        elif kind == "press":
+            b.press(udid, step["button"])
+            self.pause(self.settle)
+        elif kind == "screenshot":
+            pass  # 저장 위치는 실행 기록을 아는 쪽에서 정한다 (run_flow의 shots_dir)
+        else:
+            raise SimapError(f"알 수 없는 동작: {kind}")
+
+    def run_flow(self, flow: Flow, *, shots_dir: Path | None = None, tag: str = "") -> None:
+        total = len(flow.steps)
+        for i, step in enumerate(flow.steps):
+            if self.stop() == "now":
+                raise Cancelled("중단 요청으로 멈췄습니다")
+            text = label(step)
+            self.on_event({"kind": "step_start", "index": i, "total": total, "label": text})
+            started = self.clock()
+            try:
+                if step["do"] == "screenshot" and shots_dir is not None:
+                    name = step.get("name") or f"step{i + 1}"
+                    self.backend.screenshot(self.udid, str(shots_dir / f"shot-{tag}{name}.png"))
+                else:
+                    self.run_step(step, app=flow.app, timeout=flow.timeout)
+            except Cancelled:
+                raise
+            except SimapError as e:
+                self.on_event({"kind": "step_fail", "index": i, "label": text, "error": str(e)})
+                raise StepFailed(i, text, str(e)) from e
+            self.on_event(
+                {"kind": "step_ok", "index": i, "label": text,
+                 "seconds": round(self.clock() - started, 2)}
+            )
+
+    def capture(self, prefix: Path) -> dict:
+        """실패 조사용으로 스크린샷과 화면 요소 목록을 남긴다. 실패해도 예외를 던지지 않는다."""
+        saved = {}
+        try:
+            self.backend.screenshot(self.udid, f"{prefix}.png")
+            saved["screenshot"] = Path(f"{prefix}.png").name
+        except SimapError:
+            pass
+        try:
+            screen = self.backend.screen(self.udid)
+            Path(f"{prefix}.json").write_text(
+                json.dumps([e.to_dict() for e in screen.elements], ensure_ascii=False, indent=1),
+                encoding="utf-8",
+            )
+            saved["elements"] = Path(f"{prefix}.json").name
+        except SimapError:
+            pass
+        return saved
+
+
+def _text_matches(el, step: dict) -> bool:
+    texts = [t for t in (el.label, el.value) if t is not None]
+    if "equals" in step:
+        return step["equals"] in texts
+    return any(step["contains"] in t for t in texts)
