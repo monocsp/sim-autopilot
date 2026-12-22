@@ -115,6 +115,7 @@ ol.steps li.fail { background: var(--bad-soft); }
 ol.steps .num { color: var(--muted); min-width: 34px; font-variant-numeric: tabular-nums; }
 ol.steps li.ok .num { color: var(--ok); }
 ol.steps li.fail .num { color: var(--bad); }
+ol.steps li.skip .num, ol.steps li.skip .text { color: var(--muted); }
 ol.steps .text { flex: 1; word-break: break-all; text-align: left; border-color: transparent; background: transparent; padding: 6px 4px; }
 ol.steps .text:hover { text-decoration: underline; }
 .tag { font-size: 12px; padding: 1px 6px; border-radius: 4px; background: var(--warn-soft); color: var(--warn); white-space: nowrap; }
@@ -301,7 +302,7 @@ details .body { display: grid; gap: 12px; margin-top: 10px; }
       <div class="inline" style="margin-top:8px">
         최대 <input type="number" id="lf-until-max" name="lf-until-max" min="1" max="100000" value="50" aria-label="최대 시도 횟수"> 번까지 시도
       </div>
-      <p class="small muted" style="margin-top:6px">조건은 매 회차를 시작하기 전에 확인합니다.</p>
+      <p class="small muted" style="margin-top:6px">조건은 매 회차를 시작하기 전에 확인합니다. 회차 도중의 어떤 스텝이 성공했을 때 끝내려면, 플로우에서 그 스텝을 눌러 “이 스텝이 성공하면”을 고르세요.</p>
     </div>
     <div class="inline" data-mode="minutes" hidden>
       <input type="number" id="lf-minutes" name="lf-minutes" min="0.1" max="10080" step="any" value="10" aria-label="실행 시간(분)"> 분이 지날 때까지 반복
@@ -677,7 +678,7 @@ function renderFlow(focus) {
   $("steps-empty").hidden = f.steps.length > 0;
   $("step-count").textContent = f.steps.length ? `${f.steps.length}개` : "";
   const tagText = { order: "순번이라 깨지기 쉬움", point: "좌표라 깨지기 쉬움" };
-  const mark = { ok: ["✓", "성공"], fail: ["✗", "실패"], running: ["…", "실행 중"] };
+  const mark = { ok: ["✓", "성공"], fail: ["✗", "실패"], running: ["…", "실행 중"], skip: ["–", "건너뜀"] };
   list.replaceChildren(...f.steps.map((step, i) => {
     const status = S.stepStatus[i], m = mark[status];
     return h("li", { class: status || "" },
@@ -735,7 +736,12 @@ function stepEditor(step, i) {
   if (step.target) {
     rows.push(pair("target", "요소", text("target", selToText(step.target), "라벨, 또는 id=값")));
     if (!step.target.point) rows.push(pair("note", "요소 이름(메모)", text("note", step.note, "화면에 보일 이름")));
-    rows.push(pair("timeout", "기다리는 시간(초)", num("timeout", step.timeout, "기본 10")));
+    rows.push(pair("timeout", "기다리는 시간(초)", num("timeout", step.timeout, step.optional ? "기본 2" : "기본 10")));
+    const failing = { tap: "요소가 없으면", long_press: "요소가 없으면", wait_visible: "끝내 안 보이면", wait_gone: "끝내 안 사라지면", expect_text: "글자가 다르면" }[kind];
+    rows.push(pair("optional", failing, pick("optional", step.optional ? "skip" : "fail",
+      [["fail", "이 회차를 실패로 끝냄"], ["skip", "이 스텝만 건너뛰고 계속 (기본 2초만 기다림)"]])));
+    rows.push(pair("success", "이 스텝이 성공하면", pick("success", step.on_success || "next",
+      [["next", "다음 스텝으로"], ["done", "루프를 완료로 끝냄"], ["stop", "루프를 중단함"]])));
   }
   if (kind === "long_press") rows.push(pair("seconds", "누르는 시간(초)", num("seconds", step.seconds)));
   if (kind === "expect_text") {
@@ -761,6 +767,8 @@ function stepEditor(step, i) {
       next.target = textToSel(val("target") || "");
       if (val("note")) next.note = val("note");
       setNum("timeout", "timeout");
+      if (val("optional") === "skip") next.optional = true;
+      if (val("success") !== "next") next.on_success = val("success");
     }
     if (kind === "long_press" || kind === "sleep") setNum("seconds", "seconds");
     if (kind === "expect_text") next[val("how")] = val("expect");
@@ -915,12 +923,15 @@ async function pollTestRun() {
   for (const ev of data.events) {
     if (ev.kind === "step_start") S.stepStatus[ev.index] = "running";
     if (ev.kind === "step_ok") S.stepStatus[ev.index] = "ok";
+    if (ev.kind === "step_skip") S.stepStatus[ev.index] = "skip";
     if (ev.kind === "step_fail") { S.stepStatus[ev.index] = "fail"; t.error = `${ev.index + 1}번 스텝에서 멈췄습니다: ${ev.error}`; }
   }
   const st = data.state;
   if (ACTIVE.includes(st.status)) { renderFlow(); refreshScreen(); setTimeout(pollTestRun, 500); return; }
   S.testRun = null; $("stop-flow").hidden = true;
-  if (st.status === "done") setResult("ok", `끝까지 실행됐습니다 (스텝 ${S.flow.steps.length}개)`);
+  if (st.finished_by) setResult("ok", `${st.finished_by.step}번 스텝이 성공해 여기서 끝났습니다. 루프에서는 이때 ${st.finished_by.mode === "done" ? "완료로 끝납니다" : "중단됩니다"}.`);
+  else if (st.status === "done") setResult("ok", `끝까지 실행됐습니다 (스텝 ${S.flow.steps.length}개)`);
+  else if (st.status === "exhausted") setResult("info", "끝까지 실행됐지만 끝내기 스텝은 성공하지 못했습니다. 루프에서는 다음 회차에 다시 시도합니다.");
   else if (st.status === "stopped") setResult("info", "멈췄습니다");
   else setResult("fail", t.error || st.message || st.status_text);
   renderFlow(); refreshScreen(); refreshState();
@@ -989,12 +1000,12 @@ function loopCard(loop) {
       if (run.stop_requested === "after") parts.push("이번 회차가 끝나면 멈춥니다");
       if (run.stop_requested === "now") parts.push("지금 멈추는 중");
     } else {
-      parts.push(run.until ? `${done}회 시도` + (run.times ? ` (최대 ${run.times}회)` : "") : run.times ? `${done}/${run.times}회 실행` : `${done}회 실행`);
+      parts.push(run.until || run.finished_by ? `${done}회 시도` + (run.times ? ` (최대 ${run.times}회)` : "") : run.times ? `${done}/${run.times}회 실행` : `${done}회 실행`);
       if (run.failed) parts.push(`실패 ${run.failed}`);
       parts.push(ago(run.ended || run.started));
     }
     // 막대는 끝난 회차의 비율이다. 조건 루프는 몇 번 만에 끝날지 모르므로 막대를 그리지 않는다
-    if (run.times && !run.until) kids.push(h("div", { class: "bar", role: "progressbar", "aria-valuemin": 0, "aria-valuemax": run.times, "aria-valuenow": done, "aria-label": "끝난 회차" },
+    if (run.times && !run.until && !run.finished_by) kids.push(h("div", { class: "bar", role: "progressbar", "aria-valuemin": 0, "aria-valuemax": run.times, "aria-valuenow": done, "aria-label": "끝난 회차" },
       h("div", { style: `width:${Math.min(100, done / run.times * 100)}%` })));
     kids.push(h("div", { class: "progress" }, parts.map((p) => h("span", {}, p))));
     if (!active && run.message && run.status !== "failed") kids.push(h("p", { class: "small muted", style: "margin-top:4px" }, run.message));
@@ -1048,6 +1059,7 @@ function eventLine(ev) {
   const text = {
     run_start: () => `시작: ${ev.rule}`, iter_start: () => `${ev.iteration}회차 시작`,
     step_ok: () => `  ✓ ${ev.label} (${ev.seconds}초)`, step_fail: () => `  ✗ ${ev.label}: ${ev.error}`,
+    step_skip: () => `  – ${ev.label}: 건너뜀`,
     iter_ok: () => `${ev.iteration}회차 성공 (${ev.seconds}초)`, iter_fail: () => `${ev.iteration}회차 실패`,
     pause: () => `${ev.seconds}초 쉬는 중`, info: () => ev.text,
     run_end: () => `끝: ${ev.message || ""} (성공 ${ev.ok}, 실패 ${ev.failed})`,

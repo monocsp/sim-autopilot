@@ -80,6 +80,8 @@ class Printer:
             print(f"      ✓ {e['label']} ({e['seconds']}초)")
         elif kind == "step_fail" and self.verbose:
             print(f"      ✗ {e['label']}")
+        elif kind == "step_skip" and self.verbose:
+            print(f"      - {e['label']}: 건너뜀")
         elif kind == "iter_ok":
             print(f"  ✓ {e['seconds']}초" if not self.verbose else f"    ✓ 회차 완료 ({e['seconds']}초)")
         elif kind == "iter_fail":

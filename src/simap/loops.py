@@ -28,7 +28,7 @@ from typing import Callable
 import yaml
 
 from . import flow as flowmod
-from .errors import Cancelled, SimapError, StepFailed
+from .errors import Cancelled, Finished, SimapError, StepFailed
 from .flow import Flow
 from .runner import Runner
 
@@ -480,6 +480,9 @@ def execute_run(
         emit({"kind": "run_start", "loop": loop_name, "flow": flow.name, "rule": loop.rule_text()})
         deadline = time.monotonic() + loop.max_minutes * 60 if loop.max_minutes else None
         rested = 0  # 몇 번째 회차 뒤까지 쉬었는지
+        # 끝내기 스텝이 있는 플로우는 그 스텝이 성공해야 목표를 이룬 것이다
+        goal = flowmod.has_goal(flow)
+        unmet = "조건이 충족되지 않았습니다" if loop.until else "끝내기 스텝이 성공하지 못했습니다"
         while True:
             if stop_mode():
                 status, message = "stopped", "요청에 따라 멈췄습니다"
@@ -488,16 +491,16 @@ def execute_run(
                 message = f"조건 충족: {flowmod.condition_label(loop.until)}"
                 break
             if loop.times is not None and state["iteration"] >= loop.times:
-                if loop.until:
+                if loop.until or goal:
                     status = "exhausted"
-                    message = f"{loop.times}회를 다 돌았지만 조건이 충족되지 않았습니다"
+                    message = f"{loop.times}회를 다 돌았지만 {unmet}"
                 else:
                     message = f"{loop.times}회를 모두 돌았습니다"
                 break
             if deadline and time.monotonic() >= deadline:
-                if loop.until:
+                if loop.until or goal:
                     status = "exhausted"
-                    message = f"{loop.max_minutes:g}분이 지났지만 조건이 충족되지 않았습니다"
+                    message = f"{loop.max_minutes:g}분이 지났지만 {unmet}"
                 else:
                     message = f"최대 실행 시간 {loop.max_minutes:g}분이 지났습니다"
                 break
@@ -521,6 +524,13 @@ def execute_run(
                 runner.run_flow(flow, shots_dir=d, tag=f"{n:04d}-")
                 state["ok"] += 1
                 emit({"kind": "iter_ok", "iteration": n, "seconds": round(time.monotonic() - started, 2)})
+            except Finished as e:
+                state["ok"] += 1
+                emit({"kind": "iter_ok", "iteration": n, "seconds": round(time.monotonic() - started, 2)})
+                status = "done" if e.mode == "done" else "stopped"
+                message = str(e)
+                state["finished_by"] = {"step": e.index + 1, "label": e.label, "mode": e.mode}
+                break
             except StepFailed as e:
                 state["failed"] += 1
                 saved = runner.capture(d / f"fail-{n:04d}")
