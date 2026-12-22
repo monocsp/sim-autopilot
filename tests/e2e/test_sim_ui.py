@@ -41,8 +41,8 @@ def page(workdir, backend, udid):
         pg = browser.new_page(viewport={"width": 1280, "height": 940})
         pg.errors = []
         pg.on("pageerror", lambda e: pg.errors.append(str(e)))
-        pg.on("dialog", lambda d: d.accept(pg.dialog_answer) if d.type == "prompt" else d.accept())
-        pg.dialog_answer = ""
+        pg.on("dialog", lambda d: d.accept())
+        pg.base = f"http://127.0.0.1:{port}/"
         pg.goto(f"http://127.0.0.1:{port}/")
         pg.wait_for_selector("#shot:not([hidden])", timeout=20000)
         yield pg
@@ -95,7 +95,7 @@ def test_U01_화면의_요소를_누르면_동작을_고르고_스텝이_쌓인�
     shot(page, "u01-popover")
     act(page, "탭")
     page.wait_for_function("document.querySelectorAll('#steps li').length === 1")
-    assert steps(page) == ["탭 #add-button"]
+    assert steps(page) == ["탭 ‘더하기’ #add-button"], "id만으로는 알기 어려워 화면의 이름을 함께 적는다"
     wait_count(backend, udid, "횟수: 1")
     shot(page, "u01-step-added")
 
@@ -112,12 +112,14 @@ def test_U02_같은_라벨의_두_버튼은_서로_다른_셀렉터로_구분된
 
 
 def test_U03_기록을_끄면_조작만_하고_스텝은_늘지_않는다(page, backend, udid):
-    page.uncheck("#record")
+    page.locator("label", has_text="조작만").click()
+    assert page.locator("#rec-note").is_visible(), "기록하지 않는 상태라는 것이 계속 보인다"
     pick(page, "버튼 더하기")
     act(page, "탭")
     wait_count(backend, udid, "횟수: 2")
     assert len(steps(page)) == 1
-    page.check("#record")
+    shot(page, "u03-not-recording")
+    page.locator("label", has_text="스텝으로 기록").click()
 
 
 def test_U04_글자_확인_스텝을_추가하고_처음부터_실행해_본다(page, backend, udid):
@@ -163,12 +165,15 @@ def test_U05_지운_스텝은_되돌릴_수_있다(page):
 
 def test_U06_저장하면_파일이_생기고_바로_반복_등록으로_이어진다(page, workdir):
     page.click("#save-flow")
-    assert "이름" in page.locator("#toast").inner_text(), "이름 없이 저장하면 무엇이 빠졌는지 알려 준다"
+    assert "이름" in page.locator("#flow-name-error").inner_text(), "이름 없이 저장하면 이름 칸 아래에 알려 준다"
     page.fill("#flow-name", "카운터 올리기")
+    assert page.locator("#flow-name-error").is_hidden(), "고치기 시작하면 오류는 사라진다"
+    assert page.locator("#loop-flow").inner_text() == "저장하고 루프 등록…"
     page.click("#save-flow")
-    page.wait_for_selector("#flow-result.ok")
+    page.locator("#flow-result.ok", has_text="저장했습니다").wait_for()
     saved = (workdir / "flows" / "카운터 올리기.yaml").read_text(encoding="utf-8")
-    assert "tap: {id: add-button}" in saved and "expect_text" in saved
+    assert "id: add-button" in saved and "expect_text" in saved
+    assert page.locator("#loop-flow").inner_text() == "이 플로우로 루프 등록…"
     shot(page, "u06-saved")
 
     page.click("#loop-flow")
@@ -177,7 +182,7 @@ def test_U06_저장하면_파일이_생기고_바로_반복_등록으로_이어�
     assert page.input_value("#lf-name") == "카운터 올리기 10회", "이름은 규칙에서 자동으로 채워진다"
     page.fill("#lf-times", "3")
     assert page.input_value("#lf-name") == "카운터 올리기 3회"
-    assert "3번 반복합니다" in page.locator("#lf-summary").inner_text()
+    assert "총 3회 시도합니다" in page.locator("#lf-summary").inner_text()
     shot(page, "u06-loop-form")
 
 
@@ -189,12 +194,13 @@ def test_U07_저장하고_시작하면_진행이_보이고_끝나면_완료로_�
     card = page.locator(".card").inner_text()
     assert "카운터 올리기 3회" in card and "3/3회" in card
     shot(page, "u07-done")
-    page.get_by_role("button", name="기록 보기").click()
+    assert "화면에서 고른 기기" in card, "어느 기기에서 도는지 카드에 나온다"
+    page.get_by_role("button", name="로그 보기").click()
     page.wait_for_selector(".log")
     log = page.locator(".log").inner_text()
-    assert "3회차 성공" in log and "탭 #add-button" in log
+    assert "3회차 성공" in log and "#add-button" in log
     shot(page, "u07-log")
-    page.get_by_role("button", name="기록 닫기").click()
+    page.get_by_role("button", name="로그 닫기").click()
 
 
 def test_U08_끝없는_루프는_폼에서_막고_이유를_알려_준다(page):
@@ -203,12 +209,13 @@ def test_U08_끝없는_루프는_폼에서_막고_이유를_알려_준다(page):
     page.locator("label", has_text="조건이 될 때까지").click()
     page.click("#lf-save")
     assert "요소" in page.locator("#lf-error").inner_text(), "조건 요소를 안 골랐다고 알려 준다"
-    page.select_option("#lf-until-el", "__text")
+    page.select_option("#lf-until-el", "__manual")
     page.fill("#lf-until-text", "목표 달성")
     page.fill("#lf-until-max", "")
     page.click("#lf-save")
     page.wait_for_selector("#lf-error:not([hidden])")
-    assert "최대 횟수나 최대 실행 시간" in page.locator("#lf-error").inner_text()
+    assert "최대 횟수를 적거나" in page.locator("#lf-error").inner_text()
+    assert page.evaluate("document.activeElement.id") == "lf-until-max", "고칠 칸으로 포커스를 옮긴다"
     assert page.locator("#loop-dialog[open]").count() == 1, "오류가 나면 폼은 열린 채로 남는다"
     shot(page, "u08-endless-blocked")
     page.click("#lf-cancel")
@@ -224,16 +231,19 @@ def test_U09_조건_루프를_등록해_돌리면_조건이_되는_회차에서_
     page.wait_for_selector("#loop-dialog[open]")
     page.select_option("#lf-flow", "한 번 더하기")
     page.locator("label", has_text="조건이 될 때까지").click()
-    page.select_option("#lf-until-el", "__text")
+    page.select_option("#lf-until-el", "__manual")
     page.fill("#lf-until-text", "목표 달성")
     page.fill("#lf-until-max", "20")
+    page.wait_for_selector("#lf-match:not([hidden])")
+    assert "지금 화면에는 없습니다" in page.locator("#lf-match").inner_text()
     assert "“목표 달성” 요소가 보일 때까지" in page.locator("#lf-summary").inner_text()
     shot(page, "u09-until-form")
     page.click("#lf-save-start")
     card = page.locator(".card", has_text="한 번 더하기")
     card.locator(".pill.done").wait_for(timeout=90000)
     text = card.inner_text()
-    assert "5/20회" in text and "조건 충족" in text
+    assert "5회 시도 (최대 20회)" in text and "조건 충족" in text
+    assert card.locator(".bar").count() == 0, "몇 번 만에 끝날지 모르는 루프에는 진행 막대를 그리지 않는다"
     wait_count(backend, udid, "횟수: 5")
     shot(page, "u09-until-done")
 
@@ -260,10 +270,17 @@ def test_U10_도는_루프를_화면에서_바로_멈춘다(page, backend, udid)
 
 
 def test_U11_루프를_복제하고_지운다(page):
-    page.dialog_answer = "복제본"
     page.locator(".card", has_text="오래 도는 루프").get_by_role("button", name="복제").click()
+    page.wait_for_selector("#loop-dialog[open]")
+    assert page.input_value("#lf-name") == "오래 도는 루프 사본" and page.input_value("#lf-times") == "200"
+    page.fill("#lf-name", "복제본")
+    page.click("#lf-save")
     page.locator(".card", has_text="복제본").wait_for(timeout=10000)
     page.locator(".card", has_text="복제본").get_by_role("button", name="삭제").click()
+    page.wait_for_selector("#confirm-dialog[open]")
+    assert "‘복제본’ 루프를 삭제할까요?" in page.locator("#confirm-dialog").inner_text()
+    shot(page, "u11-confirm")
+    page.click("#confirm-ok")
     page.locator(".card", has_text="복제본").wait_for(state="detached", timeout=10000)
     assert page.locator(".card").count() == 2
 
@@ -304,5 +321,128 @@ def test_U12_화면을_끌면_스와이프_스텝이_되고_글자를_입력할_
     shot(page, "u12-typed")
 
 
-def test_U13_진행_중에_자바스크립트_오류가_없었다(page):
+def test_U13_스텝을_눌러_내용을_고친다(page):
+    page.locator("#steps .text").nth(4).click()
+    editor = page.locator("#steps .editor")
+    assert editor.locator("input").first.input_value() == "홍길동 Kim"
+    editor.locator("input").first.fill("김철수")
+    shot(page, "u13-step-editor")
+    editor.get_by_role("button", name="적용").click()
+    page.locator("#steps .text", has_text="입력 “김철수”").wait_for()
+    assert steps(page)[4] == "입력 “김철수”"
+    # 요소도 고칠 수 있고, 잘못 적으면 무엇이 틀렸는지 알려 준다
+    page.locator("#steps .text").nth(0).click()
+    target = page.locator("#steps .editor input").first
+    target.fill("color=red")
+    page.locator("#steps .editor").get_by_role("button", name="적용").click()
+    page.locator("#steps .text", has_text="color=red").wait_for()
+    assert steps(page)[0] == "탭 “color=red”", "모르는 조건은 라벨 글자로 본다"
+    page.locator("#steps .text").nth(0).click()
+    page.locator("#steps .editor input").first.fill("nth=0")
+    page.locator("#steps .editor").get_by_role("button", name="적용").click()
+    page.locator("#steps .editor .error").wait_for()
+    page.locator("#steps .editor").get_by_role("button", name="취소").click()
+
+
+def test_U14_명령줄로_정한_기기와_최대_시간은_웹에서_수정해도_남는다(page, workdir, udid):
+    r = subprocess.run(
+        [sys.executable, "-m", "simap", "--dir", str(workdir), "loop", "add", "기기 고정", "--flow", "한 번 더하기",
+         "--times", "4", "--max-minutes", "7", "--device", udid],
+        capture_output=True, text=True,
+    )
+    assert r.returncode == 0, r.stderr
+    page.click("#nav-loops")
+    card = page.locator(".card", has_text="기기 고정")
+    card.wait_for(timeout=10000)
+    assert "iPhone" in card.inner_text(), "루프가 쓸 기기가 카드에 나온다"
+    card.get_by_role("button", name="수정").click()
+    page.wait_for_selector("#loop-dialog[open]")
+    assert page.locator("#lf-more").get_attribute("open") is not None, "숨은 설정이 있으면 펼쳐서 보여 준다"
+    assert page.input_value("#lf-limit") == "7" and page.input_value("#lf-device") == udid
+    page.fill("#lf-pause", "2")
+    assert "7분이 지나면" in page.locator("#lf-summary").inner_text()
+    shot(page, "u14-edit-keeps-settings")
+    page.click("#lf-save")
+    page.wait_for_selector("#loop-dialog", state="hidden")
+    saved = (workdir / "loops.yaml").read_text(encoding="utf-8")
+    entry = saved[saved.index("기기 고정"):]
+    assert "times: 4" in entry and "max_minutes: 7" in entry and udid in entry and "pause: 2" in entry
+
+
+def test_U15_저장하고_시작에서_시작만_실패하면_저장됐다고_알려_준다(page, backend, udid):
+    long = page.locator(".card", has_text="오래 도는 루프")
+    long.get_by_role("button", name="다시 시작").click()
+    long.locator(".pill.running").wait_for(timeout=15000)
+    page.click("#new-loop")
+    page.wait_for_selector("#loop-dialog[open]")
+    page.select_option("#lf-flow", "한 번 더하기")
+    page.fill("#lf-name", "나중에 돌릴 루프")
+    page.click("#lf-save-start")
+    page.wait_for_selector("#toast.bad")
+    text = page.locator("#toast").inner_text()
+    assert "저장했지만 시작하지 못했습니다" in text and "오래 도는 루프" in text
+    assert page.locator(".card", has_text="나중에 돌릴 루프").count() == 1
+    shot(page, "u15-saved-not-started")
+    page.wait_for_timeout(4000)
+    assert page.locator("#toast.bad").is_visible(), "오류 알림은 닫을 때까지 남는다"
+    page.locator("#toast button", has_text="닫기").click()
+
+    long.get_by_role("button", name="이번 회차 후 멈추기").click()
+    long.get_by_text("이번 회차가 끝나면 멈춥니다").wait_for(timeout=5000)
+    long.locator(".pill.stopped").wait_for(timeout=20000)
+
+
+def test_U16_실패한_루프에서_바로_그_스텝을_고치러_간다(page, backend, udid, workdir):
+    (workdir / "flows" / "깨진 플로우.yaml").write_text(
+        "steps:\n- tap: {id: add-button}\n- tap: {id: no-such-button, timeout: 1}\n", encoding="utf-8")
+    page.wait_for_timeout(1800)
+    page.click("#new-loop")
+    page.wait_for_selector("#loop-dialog[open]")
+    page.select_option("#lf-flow", "깨진 플로우")
+    page.fill("#lf-times", "2")
+    page.click("#lf-save-start")
+    card = page.locator(".card", has_text="깨진 플로우")
+    card.locator(".pill.failed").wait_for(timeout=30000)
+    assert "1회차 2번 스텝" in card.locator(".failure").inner_text()
+    assert card.get_by_role("link", name="그때의 화면 요소 목록").count() == 1
+    shot(page, "u16-failed-card")
+    card.get_by_role("button", name="플로우 열어 고치기").click()
+    page.wait_for_selector("#confirm-dialog[open]")  # U13에서 고친 스텝을 저장하지 않았다
+    assert "저장하지 않은" in page.locator("#confirm-dialog").inner_text()
+    page.click("#confirm-ok")
+    page.wait_for_selector("#view-build:not([hidden])")
+    assert page.input_value("#flow-name") == "깨진 플로우"
+    assert page.locator("#steps li.fail").count() == 1
+    target = page.locator("#steps .editor input").first
+    assert target.input_value() == "id=no-such-button", "실패한 스텝이 고칠 수 있게 열려 있다"
+    shot(page, "u16-fix-step")
+    target.fill("id=add-button")
+    page.locator("#steps .editor").get_by_role("button", name="적용").click()
+    page.locator("#steps .editor").wait_for(state="detached")
+    page.click("#run-flow")
+    page.wait_for_selector("#flow-result.ok", timeout=40000)
+
+
+def test_U17_키보드만으로_요소를_고르고_주소로_화면을_기억한다(page, backend, udid):
+    page.wait_for_function("!S.testRun && !S.acting")
+    page.wait_for_timeout(2000)
+    page.locator("#overlay .el[tabindex='0']").focus()
+    for _ in range(40):
+        if page.evaluate("document.activeElement.getAttribute('aria-label')") == "버튼 더하기":
+            break
+        page.keyboard.press("ArrowDown")
+    assert page.evaluate("document.activeElement.getAttribute('aria-label')") == "버튼 더하기"
+    page.keyboard.press("Enter")
+    page.wait_for_selector("#popover:not([hidden])")
+    page.keyboard.press("Escape")
+    assert page.evaluate("document.activeElement.getAttribute('aria-label')") == "버튼 더하기", "닫으면 고르던 요소로 돌아온다"
+
+    page.click("#nav-loops")
+    assert page.url.endswith("#loops")
+    page.goto(page.base + "#loops")
+    page.reload()
+    page.wait_for_selector("#view-loops:not([hidden]) .card", timeout=10000)
+
+
+def test_U18_진행_중에_자바스크립트_오류가_없었다(page):
     assert page.errors == []
