@@ -24,7 +24,9 @@ AXE_URL = (
 AXE_SHA256 = "30ce35792b98bf65374383ff68c764a55241402b4948f8bf660b156ddcb0357a"
 TOOLS_DIR = Path.home() / ".simap" / "tools"
 
-BUTTONS = ("home", "lock", "side-button", "siri")
+# 기기의 물리 버튼과, 키보드에서 글자가 아닌 키(HID 키코드). 둘 다 press 스텝으로 누른다
+KEYS = {"enter": 40, "escape": 41, "backspace": 42, "tab": 43}
+BUTTONS = ("home", "lock", "side-button", "siri", *KEYS)
 
 
 def find_axe() -> str | None:
@@ -222,4 +224,7 @@ class AxeBackend:
     def press(self, udid: str, button: str) -> None:
         if button not in BUTTONS:
             raise SimapError(f"누를 수 있는 버튼: {', '.join(BUTTONS)}")
-        _run([self.axe, "button", button, "--udid", udid], timeout=30)
+        if button in KEYS:
+            _run([self.axe, "key", str(KEYS[button]), "--udid", udid], timeout=30)
+        else:
+            _run([self.axe, "button", button, "--udid", udid], timeout=30)

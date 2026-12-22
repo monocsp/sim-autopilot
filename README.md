@@ -122,7 +122,8 @@ steps:
   - wait_gone: 불러오는 중
   - expect_text: {id: count-label, equals: '횟수: 3'}         # contains도 가능
   - sleep: 1.5
-  - press: home
+  - press: home                          # lock, side-button, siri
+  - press: enter                         # 키보드의 엔터. backspace, escape, tab
   - screenshot: 결과
 ```
 
@@ -143,6 +144,10 @@ steps:
 - 한글 입력은 시뮬레이터 키보드에 한국어(두벌식)가 추가돼 있어야 합니다.
 - "앱 다시 실행"은 상태 초기화가 아닙니다. 로그인 상태나 저장된 데이터는 남습니다. 매 회차가 같은 상태에서 시작해야 하면 플로우 안에 되돌리는 스텝을 넣으세요.
 - 예상하지 못한 팝업이 뜨면 그 회차는 실패합니다. 뜰 줄 아는 팝업은 `wait_visible`과 `tap`으로 닫는 스텝을 넣으세요.
+- 시스템 권한 팝업은 여러 개가 이어서 뜨기도 합니다. "허용 안 함"을 누르는 플로우를 `--until-gone "허용 안 함" --times 5`로 돌리면 몇 개든 닫힙니다.
+- 남이 만든 앱에서는 버튼과 그 안의 글자가 같은 라벨로 따로 잡히는 일이 흔합니다. 라벨만 쓰면 "2개입니다"로 실패하니 `id`나 `type: Button`을 함께 쓰세요.
+- Safari나 웹뷰가 보여 주는 페이지 안의 요소는 잡히지 않습니다. 좌표로만 누를 수 있습니다.
+- `type`은 키 입력만 보내고 입력칸에 들어갔는지는 확인하지 않습니다. 입력 뒤에 `wait_visible`이나 `expect_text`를 두세요.
 - 웹 화면은 이 컴퓨터(127.0.0.1)에서만 열립니다.
 
 ## 테스트
@@ -154,4 +159,4 @@ uv run pytest                        # 단위 테스트 (시뮬레이터 불필�
 SIMAP_E2E=1 uv run pytest tests/e2e -v
 ```
 
-요구사항별 시나리오는 [docs/test-scenarios.md](docs/test-scenarios.md)에 있습니다.
+E2E에는 데모 앱 시나리오와 설정·미리 알림·지도·Safari 시나리오가 있습니다. 요구사항별 목록은 [docs/test-scenarios.md](docs/test-scenarios.md)에 있습니다.
