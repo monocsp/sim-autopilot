@@ -1,0 +1,688 @@
+"""simap 명령줄."""
+
+from __future__ import annotations
+
+import argparse
+import re
+import signal
+import sys
+import time
+from dataclasses import replace
+
+from . import __version__, flow as flowmod, loops as loopmod, selectors as sel
+from .backend import AXE_VERSION, AxeBackend, find_axe, install_axe
+from .errors import SimapError
+from .loops import ACTIVE, Loop, Workspace
+
+
+def _selector_arg(text: str) -> dict:
+    """명령줄 셀렉터. `더하기`는 라벨, `id=add-button`이나 `label=확인,type=Button`은 조건 묶음."""
+    if "=" not in text:
+        return sel.normalize(text)
+    out: dict = {}
+    for part in text.split(","):
+        key, _, value = part.partition("=")
+        key = key.strip()
+        out[key] = int(value) if key == "nth" and value.strip().isdigit() else value.strip()
+    try:
+        return sel.normalize(out)
+    except SimapError as e:
+        raise SimapError(f"{e}. 라벨 자체에 =가 들어 있다면 `label={text}`처럼 적으세요") from e
+
+
+def _duration(seconds: float) -> str:
+    seconds = int(seconds)
+    if seconds < 60:
+        return f"{seconds}초"
+    if seconds < 3600:
+        return f"{seconds // 60}분 {seconds % 60}초"
+    return f"{seconds // 3600}시간 {seconds % 3600 // 60}분"
+
+
+def _width(text: str) -> int:
+    return sum(2 if ord(ch) > 0x1100 else 1 for ch in text)
+
+
+def _table(rows: list[list[str]], header: list[str]) -> None:
+    widths = [max(_width(str(r[i])) for r in [header] + rows) for i in range(len(header))]
+    for n, row in enumerate([header] + rows):
+        line = "  ".join(str(c) + " " * (w - _width(str(c))) for c, w in zip(row, widths))
+        print(line.rstrip())
+        if n == 0:
+            print("  ".join("-" * w for w in widths))
+
+
+def _progress(state: dict) -> str:
+    done = state["iteration"]
+    total = f"/{state['times']}" if state.get("times") else ""
+    text = f"{done}{total}회"
+    if state["failed"]:
+        text += f" (실패 {state['failed']})"
+    return text
+
+
+class Printer:
+    """실행 중 일어나는 일을 한 줄씩 찍는다."""
+
+    def __init__(self, verbose: bool = False):
+        self.verbose = verbose
+
+    def __call__(self, e: dict) -> None:
+        kind = e["kind"]
+        if kind == "run_start":
+            print(f"▶ 시작: {e['flow']} · {e['rule']}")
+        elif kind == "info":
+            print(f"  {e['text']}")
+        elif kind == "iter_start":
+            total = f"/{e['times']}" if e.get("times") else ""
+            print(f"  {e['iteration']}{total}회차", end="" if not self.verbose else "\n", flush=True)
+        elif kind == "step_ok" and self.verbose:
+            print(f"      ✓ {e['label']} ({e['seconds']}초)")
+        elif kind == "step_fail" and self.verbose:
+            print(f"      ✗ {e['label']}")
+        elif kind == "iter_ok":
+            print(f"  ✓ {e['seconds']}초" if not self.verbose else f"    ✓ 회차 완료 ({e['seconds']}초)")
+        elif kind == "iter_fail":
+            print(f"  ✗ {e['step']}번 스텝 '{e['label']}' 실패")
+            print(f"      {e['error']}")
+            if e.get("screenshot"):
+                print(f"      스크린샷: {e['screenshot']}")
+        elif kind == "run_end":
+            mark = {"done": "■ 완료", "failed": "✗ 실패", "stopped": "■ 중단", "exhausted": "✗ 조건 미충족"}
+            print(f"{mark.get(e['status'], e['status'])}: {e['message']}")
+            print(f"  {e['iteration']}회 실행 · 성공 {e['ok']} · 실패 {e['failed']}")
+
+
+def _run_foreground(ws: Workspace, backend, loop: Loop, flow=None, verbose=False) -> int:
+    flow = flow or ws.load_flow(loop.flow)
+    device = loopmod.resolve_device(backend, loop.device)
+    holder = loopmod.DeviceLock(device["udid"], "").holder()
+    if holder:
+        raise SimapError(
+            f"{device['name']}에서는 이미 '{holder.get('owner', '다른 실행')}'이(가) 실행 중입니다. "
+            f"끝나기를 기다리거나 `simap stop {holder.get('owner', '루프이름')}`으로 먼저 멈추세요"
+        )
+    if not flow.steps:
+        raise SimapError(f"'{flow.name}' 플로우에 스텝이 없습니다")
+    run_id = loopmod.create_run(ws, loop, flow, device)
+    stop_file = ws.run_dir(run_id) / "stop"
+    presses = {"n": 0}
+
+    def on_sigint(signum, frame):
+        presses["n"] += 1
+        if presses["n"] == 1 and signum == signal.SIGINT:
+            stop_file.write_text("after", encoding="utf-8")
+            print("\n  이번 회차가 끝나면 멈춥니다. 지금 바로 멈추려면 Ctrl-C를 한 번 더 누르세요.")
+        else:
+            stop_file.write_text("now", encoding="utf-8")
+            print("\n  지금 멈추는 중…")
+
+    old_int = signal.signal(signal.SIGINT, on_sigint)
+    old_term = signal.signal(signal.SIGTERM, on_sigint)
+    try:
+        state = loopmod.execute_run(ws, run_id, backend, on_event=Printer(verbose))
+    finally:
+        signal.signal(signal.SIGINT, old_int)
+        signal.signal(signal.SIGTERM, old_term)
+    if state["failures"]:
+        print(f"  기록: {ws.run_dir(run_id)}")
+    if state["status"] == "done":
+        return 1 if state["failed"] else 0  # 계속 돌았어도 실패한 회차가 있으면 종료 코드로 알린다
+    return 130 if state["status"] == "stopped" else 1
+
+
+def _loop_from_args(args, name: str, flow: str, base: Loop | None = None) -> Loop:
+    doc = base.to_doc() if base else {}
+    doc["flow"] = flow
+    if getattr(args, "device", None):
+        doc["device"] = args.device
+    if getattr(args, "times", None) is not None:
+        doc["times"] = args.times
+    until = None
+    if getattr(args, "until_visible", None) and getattr(args, "until_gone", None):
+        raise SimapError("--until-visible과 --until-gone은 하나만 쓸 수 있습니다")
+    if getattr(args, "until_visible", None):
+        until = {"visible": _selector_arg(args.until_visible)}
+    elif getattr(args, "until_gone", None):
+        until = {"gone": _selector_arg(args.until_gone)}
+    if until:
+        doc["until"] = until
+    if getattr(args, "no_until", False):
+        doc.pop("until", None)
+    if getattr(args, "max_minutes", None) is not None:
+        doc["max_minutes"] = args.max_minutes
+    if getattr(args, "pause", None) is not None:
+        doc["pause"] = args.pause
+    if getattr(args, "keep_going", False):
+        doc["on_fail"] = "continue"
+    if getattr(args, "stop_on_fail", False):
+        doc["on_fail"] = "stop"
+    return loopmod.loop_from_doc(name, doc)
+
+
+def _ask(prompt: str, default: str = "") -> str:
+    hint = f" [{default}]" if default else ""
+    try:
+        answer = input(f"{prompt}{hint}: ").strip()
+    except EOFError:
+        answer = ""
+    return answer or default
+
+
+def _ask_loop(ws: Workspace, args) -> Loop:
+    """빠진 항목만 물어서 루프를 만든다."""
+    flows = ws.flow_names()
+    if not flows:
+        raise SimapError("플로우가 아직 없습니다. `simap ui`나 `simap record 이름`으로 먼저 만드세요")
+    flow = args.flow
+    if not flow:
+        print("어떤 플로우를 반복할까요?")
+        for i, name in enumerate(flows, 1):
+            print(f"  {i}. {name}")
+        pick = _ask("번호나 이름", "1")
+        flow = flows[int(pick) - 1] if pick.isdigit() and 1 <= int(pick) <= len(flows) else pick
+    ws.load_flow(flow)
+    has_rule = args.times is not None or args.until_visible or args.until_gone or args.max_minutes is not None
+    if not has_rule:
+        print("어떻게 반복할까요?")
+        print("  1. 정한 횟수만큼")
+        print("  2. 화면에 어떤 요소가 보일 때까지")
+        print("  3. 정한 시간 동안 계속")
+        mode = _ask("번호", "1")
+        if mode == "2":
+            args.until_visible = _ask("보이면 멈출 요소 (라벨 또는 id=값)")
+            args.times = int(_ask("최대 몇 번까지 시도할까요", "50"))
+        elif mode == "3":
+            args.max_minutes = float(_ask("몇 분 동안", "10"))
+        else:
+            args.times = int(_ask("몇 번", "10"))
+        if args.pause is None:
+            args.pause = float(_ask("회차 사이에 몇 초 쉴까요", "0"))
+    name = args.name or _ask("루프 이름", f"{flow}-반복")
+    return _loop_from_args(args, name, flow)
+
+
+# 명령들 ---------------------------------------------------------------
+
+def cmd_setup(args, ws, backend):
+    path = find_axe() or install_axe()
+    print(f"AXe 준비됨: {path}")
+    return cmd_doctor(args, ws, AxeBackend(path))
+
+
+def cmd_doctor(args, ws, backend):
+    ok = True
+    axe = find_axe()
+    print(f"{'✓' if axe else '✗'} AXe {AXE_VERSION if axe else '없음 — `simap setup`으로 설치하세요'}")
+    ok &= bool(axe)
+    try:
+        devices = backend.devices()
+        booted = [d for d in devices if d["booted"]]
+        print(f"✓ 시뮬레이터 {len(devices)}대 (켜진 기기 {len(booted)}대)")
+        for d in booted:
+            print(f"    {d['name']} · {d['os']} · {d['udid']}")
+        if not booted:
+            print("    켜진 기기가 없습니다. `simap boot \"기기 이름\"`으로 켜세요")
+    except SimapError as e:
+        print(f"✗ simctl을 쓸 수 없습니다: {e}")
+        ok = False
+    if axe and ok and booted:
+        try:
+            screen = backend.screen(booted[0]["udid"])
+            print(f"✓ 화면 읽기 ({booted[0]['name']}에서 요소 {len(screen.elements)}개)")
+        except SimapError as e:
+            print(f"✗ 화면을 읽지 못했습니다: {e}")
+            ok = False
+    print(f"작업 폴더: {ws.root}")
+    return 0 if ok else 1
+
+
+def cmd_devices(args, ws, backend):
+    rows = [["●" if d["booted"] else "", d["name"], d["os"], d["udid"]] for d in backend.devices()]
+    rows.sort(key=lambda r: (r[0] == "", r[2], r[1]))
+    _table(rows, ["켜짐", "이름", "OS", "UDID"])
+    return 0
+
+
+def cmd_boot(args, ws, backend):
+    device = loopmod.resolve_device(backend, args.device)
+    backend.boot(device["udid"])
+    print(f"{device['name']} ({device['os']}) 켜짐")
+    return 0
+
+
+def cmd_install(args, ws, backend):
+    device = loopmod.resolve_device(backend, args.device)
+    bundle = backend.install(device["udid"], args.app)
+    print(f"{device['name']}에 설치했습니다" + (f": {bundle}" if bundle else ""))
+    if args.launch and bundle:
+        backend.launch(device["udid"], bundle)
+        print("앱을 실행했습니다")
+    return 0
+
+
+def cmd_apps(args, ws, backend):
+    device = loopmod.resolve_device(backend, args.device)
+    apps = [a for a in backend.apps(device["udid"]) if a["user"] or args.all]
+    _table([[a["name"], a["bundle"]] for a in apps], ["앱", "번들 ID"])
+    return 0
+
+
+def cmd_tree(args, ws, backend):
+    device = loopmod.resolve_device(backend, args.device)
+    screen = backend.screen(device["udid"])
+    rows = []
+    for i, el in enumerate(screen.elements, 1):
+        s = sel.suggest(el, screen)
+        rows.append([str(i), el.type, el.label or el.value or "", sel.describe(s)])
+    _table(rows, ["번호", "종류", "글자", "셀렉터"])
+    return 0
+
+
+def cmd_record(args, ws, backend):
+    """터미널에서 요소를 번호로 골라 플로우를 만든다. 고른 동작은 바로 실행된다."""
+    from .runner import Runner
+
+    name = flowmod.check_name(args.name, "플로우 이름")
+    if name in ws.flow_names() and not args.force:
+        raise SimapError(f"'{name}' 플로우가 이미 있습니다. 덮어쓰려면 --force를 붙이세요")
+    device = loopmod.resolve_device(backend, args.device)
+    runner = Runner(backend, device["udid"])
+    flow = flowmod.Flow(name=name, app=args.app)
+    if args.app:
+        step = flowmod.parse_step("launch")
+        runner.run_step(step, app=args.app)
+        flow.steps.append(step)
+    print("번호=탭 · l 번호=길게 누르기 · w 번호=나타날 때까지 대기 · t 글자=입력")
+    print("u/d/←/→ 또는 up/down/left/right=스와이프 · z=마지막 스텝 지우기 · s=저장하고 끝 · q=버리고 끝")
+    while True:
+        screen = backend.screen(device["udid"])
+        shown = [el for el in screen.elements if 0 <= el.center[1] <= screen.h]
+        print()
+        for i, el in enumerate(shown, 1):
+            print(f"  {i:>3}. [{el.type}] {el.label or el.value or ''}  {sel.describe(sel.suggest(el, screen))}")
+        cmd = _ask(f"스텝 {len(flow.steps) + 1}")
+        if not cmd:
+            continue
+        head, _, rest = cmd.partition(" ")
+        try:
+            if head == "s":
+                break
+            if head == "q":
+                print("저장하지 않고 끝냈습니다")
+                return 0
+            if head == "z":
+                if flow.steps:
+                    print(f"지움: {flowmod.label(flow.steps.pop())}")
+                continue
+            swipes = {"u": "up", "d": "down", "←": "left", "→": "right",
+                      "up": "up", "down": "down", "left": "left", "right": "right"}
+            if head in swipes:
+                step = flowmod.parse_step({"swipe": swipes[head]})
+            elif head == "t":
+                step = flowmod.parse_step({"type": rest})
+            else:
+                number = rest if head in ("l", "w") else head
+                if not number.isdigit() or not 1 <= int(number) <= len(shown):
+                    print("목록에 있는 번호를 입력하세요")
+                    continue
+                target = sel.suggest(shown[int(number) - 1], screen)
+                kind = {"l": "long_press", "w": "wait_visible"}.get(head, "tap")
+                step = flowmod.parse_step({"do": kind, "target": target})
+            runner.run_step(step, app=flow.app)
+            flow.steps.append(step)
+            print(f"추가: {flowmod.label(step)}")
+        except SimapError as e:
+            print(f"안 됐습니다: {e}")
+    if not flow.steps:
+        print("스텝이 없어 저장하지 않았습니다")
+        return 0
+    path = ws.save_flow(flow)
+    print(f"저장했습니다: {path} (스텝 {len(flow.steps)}개)")
+    print(f"반복하려면: simap loop add --flow {name}")
+    return 0
+
+
+def cmd_flow(args, ws, backend):
+    if args.action == "list":
+        rows = []
+        for name in ws.flow_names():
+            try:
+                f = ws.load_flow(name)
+                rows.append([name, str(len(f.steps)), f.app or ""])
+            except SimapError as e:
+                rows.append([name, "오류", str(e)])
+        if not rows:
+            print("플로우가 없습니다. `simap ui`나 `simap record 이름`으로 만드세요")
+            return 0
+        _table(rows, ["플로우", "스텝", "앱"])
+    elif args.action == "show":
+        f = ws.load_flow(args.name)
+        print(f"{f.name}" + (f" · {f.app}" if f.app else ""))
+        for i, step in enumerate(f.steps, 1):
+            print(f"  {i:>2}. {flowmod.label(step)}")
+    elif args.action == "rm":
+        ws.delete_flow(args.name)
+        print(f"'{args.name}' 플로우를 지웠습니다")
+    return 0
+
+
+def cmd_run(args, ws, backend):
+    from pathlib import Path
+
+    external = args.flow.endswith((".yaml", ".yml")) and Path(args.flow).expanduser().is_file()
+    flow = flowmod.load_flow(Path(args.flow).expanduser()) if external else ws.load_flow(args.flow)
+    if args.times is None and not args.until_visible and not args.until_gone and args.max_minutes is None:
+        args.times = 1
+    if external and args.save_as:
+        raise SimapError(
+            f"루프는 작업 폴더의 flows 폴더에 있는 플로우만 가리킬 수 있습니다. "
+            f"먼저 {args.flow}을(를) {ws.flows_dir}에 넣으세요"
+        )
+    loop = _loop_from_args(args, args.save_as or "바로 실행", flow.name)
+    if args.save_as:
+        ws.save_loop(loop, replace=False)
+        print(f"'{loop.name}' 루프로 저장했습니다. 다음부터는 `simap start {loop.name}`")
+    else:
+        loop = replace(loop, name="")
+    return _run_foreground(ws, backend, loop, flow=flow, verbose=args.verbose)
+
+
+def cmd_loop_add(args, ws, backend):
+    if args.name and args.flow and (
+        args.times is not None or args.until_visible or args.until_gone or args.max_minutes is not None
+    ):
+        loop = _loop_from_args(args, args.name, args.flow)
+    elif sys.stdin.isatty():
+        loop = _ask_loop(ws, args)
+    else:
+        raise SimapError(
+            "이름, --flow, 반복 규칙이 필요합니다. 규칙은 --times나 --max-minutes 중 하나가 꼭 있어야 하고, "
+            "--until-visible·--until-gone은 거기에 덧붙이는 종료 조건입니다.\n"
+            "예: simap loop add 새로고침 --flow refresh --times 20 --pause 2\n"
+            "예: simap loop add 완료까지 --flow refresh --until-visible 완료 --times 50"
+        )
+    ws.save_loop(loop, replace=False)
+    print(f"'{loop.name}' 루프를 등록했습니다: {loop.flow} · {loop.rule_text()}")
+    print(f"시작: simap start {loop.name}")
+    return 0
+
+
+def cmd_loop_list(args, ws, backend):
+    loops = ws.loops()
+    if not loops:
+        print("등록된 루프가 없습니다. `simap loop add`로 등록하세요")
+        return 0
+    rows = []
+    for loop in loops.values():
+        run = ws.latest_run(loop.name)
+        if not run:
+            status = "실행한 적 없음"
+        elif run["status"] in ACTIVE:
+            status = f"{run['status_text']} {_progress(run)}"
+        else:
+            ago = _duration(time.time() - (run["ended"] or run["started"]))
+            status = f"{run['status_text']} {_progress(run)} · {ago} 전"
+        rows.append([loop.name, loop.flow, loop.rule_text(), status])
+    _table(rows, ["루프", "플로우", "규칙", "상태"])
+    return 0
+
+
+def cmd_loop_show(args, ws, backend):
+    loop = ws.get_loop(args.name)
+    print(f"{loop.name}")
+    print(f"  플로우: {loop.flow}")
+    print(f"  기기: {loop.device or '켜져 있는 기기'}")
+    print(f"  규칙: {loop.rule_text()}")
+    print(f"  반복 횟수: {loop.times if loop.times is not None else '정하지 않음'}")
+    print(f"  종료 조건: {flowmod.condition_label(loop.until) if loop.until else '없음'}")
+    print(f"  최대 실행 시간: {f'{loop.max_minutes:g}분' if loop.max_minutes is not None else '정하지 않음'}")
+    print(f"  회차 사이 쉬기: {loop.pause:g}초")
+    print(f"  회차가 실패하면: {'다음 회차로 넘어감' if loop.on_fail == 'continue' else '멈춤'}")
+    runs = ws.runs(loop.name, limit=5)
+    if runs:
+        print("  최근 실행")
+        for r in runs:
+            when = time.strftime("%m-%d %H:%M", time.localtime(r["started"]))
+            print(f"    {when}  {r['status_text']}  {_progress(r)}  {r.get('message') or ''}")
+            for f in r["failures"][-3:]:
+                print(f"        {f['iteration']}회차 {f['step']}번 스텝 '{f['label']}': {f['error']}")
+    return 0
+
+
+def cmd_loop_edit(args, ws, backend):
+    old = ws.get_loop(args.name)
+    loop = _loop_from_args(args, old.name, args.flow or old.flow, base=old)
+    if loop == old:
+        changed = any(getattr(args, k, None) not in (None, False) for k in (
+            "flow", "times", "until_visible", "until_gone", "max_minutes", "pause", "keep_going",
+            "device", "no_until", "stop_on_fail"))
+        if changed:
+            print(f"이미 그 값입니다. 바뀐 것이 없습니다: {old.rule_text()}")
+            return 0
+        print("바꿀 항목을 옵션으로 주세요. 예: simap loop edit 이름 --times 50")
+        return 1
+    ws.save_loop(loop)
+    print(f"'{loop.name}' 루프를 고쳤습니다: {loop.flow} · {loop.rule_text()}")
+    run = ws.latest_run(loop.name)
+    if run and run["status"] in ACTIVE:
+        print("지금 도는 실행은 예전 설정으로 끝까지 돕니다. 바뀐 설정은 다음 실행부터 적용됩니다.")
+    return 0
+
+
+def cmd_loop_copy(args, ws, backend):
+    src = ws.get_loop(args.name)
+    ws.save_loop(replace(src, name=flowmod.check_name(args.new_name, "루프 이름")), replace=False)
+    print(f"'{args.name}'을(를) '{args.new_name}'(으)로 복제했습니다")
+    return 0
+
+
+def cmd_loop_rm(args, ws, backend):
+    ws.delete_loop(args.name)
+    print(f"'{args.name}' 루프를 지웠습니다")
+    return 0
+
+
+def cmd_loop_start(args, ws, backend):
+    loop = ws.get_loop(args.name)
+    if args.background:
+        state = loopmod.start(ws, backend, loop, background=True)
+        print(f"'{loop.name}' 루프를 백그라운드에서 시작했습니다 ({state['device']['name']})")
+        print(f"상태: simap status {loop.name} · 멈추기: simap stop {loop.name}")
+        return 0
+    return _run_foreground(ws, backend, loop, verbose=args.verbose)
+
+
+def cmd_loop_stop(args, ws, backend):
+    run = ws.latest_run(args.name) if args.name in ws.loops() else None
+    if run is None:
+        ws.get_loop(args.name)
+    if run is None or run["status"] not in ACTIVE:
+        print(f"'{args.name}' 루프는 지금 실행 중이 아닙니다")
+        return 0
+    mode = "now" if args.now else "after"
+    loopmod.request_stop(ws, run["run_id"], mode)
+    print("지금 멈추는 중…" if args.now else "이번 회차가 끝나면 멈춥니다. 기다리는 중… (바로 멈추려면 --now)")
+    state = loopmod.wait_finished(ws, run["run_id"], timeout=args.wait)
+    if state["status"] in ACTIVE:
+        print(f"아직 멈추지 않았습니다 ({state['step_label'] or '회차 진행 중'}). `simap stop {args.name} --now`로 바로 멈출 수 있습니다")
+        return 1
+    print(f"멈췄습니다: {_progress(state)}")
+    return 0
+
+
+def cmd_loop_status(args, ws, backend):
+    if not args.name:
+        return cmd_loop_list(args, ws, backend)
+    ws.get_loop(args.name)
+    run = ws.latest_run(args.name)
+    if not run:
+        print(f"'{args.name}' 루프는 아직 실행한 적이 없습니다")
+        return 0
+    print(f"{args.name}: {run['status_text']} · {_progress(run)} · {run['device']['name']}")
+    if run["status"] in ACTIVE and run.get("step_label"):
+        print(f"  지금: {run['step_index'] + 1}/{run['step_total']} {run['step_label']}")
+    if run.get("message"):
+        print(f"  {run['message']}")
+    for f in run["failures"][-5:]:
+        print(f"  ✗ {f['iteration']}회차 {f['step']}번 스텝 '{f['label']}': {f['error']}")
+    if run["failures"]:
+        print(f"  기록: {ws.run_dir(run['run_id'])}")
+    return 0
+
+
+def cmd_ui(args, ws, backend):
+    from .server import serve
+
+    return serve(ws, backend, port=args.port, open_browser=not args.no_open)
+
+
+def cmd_exec(args, ws, backend):
+    def on_term(signum, frame):
+        (ws.run_dir(args.run_id) / "stop").write_text("now", encoding="utf-8")
+
+    signal.signal(signal.SIGTERM, on_term)
+    state = loopmod.execute_run(ws, args.run_id, backend, on_event=Printer(verbose=True))
+    return 0 if state["status"] == "done" and not state["failed"] else 1
+
+
+def _add_rule_options(p, *, editing: bool = False):
+    p.add_argument("--times", type=int, metavar="N", help="N번 반복 (실패한 회차도 한 번으로 셈)")
+    p.add_argument("--until-visible", metavar="요소", help="이 요소가 보이면 끝. 라벨 또는 id=값")
+    p.add_argument("--until-gone", metavar="요소", help="이 요소가 사라지면 끝")
+    p.add_argument("--max-minutes", type=float, metavar="분", help="이 시간이 지나면 새 회차를 시작하지 않음")
+    p.add_argument("--pause", type=float, metavar="초", help="한 회차가 끝난 뒤 쉬는 시간")
+    p.add_argument("--keep-going", action="store_true", help="회차가 실패해도 다음 회차로 넘어감 (기본: 첫 실패에 멈춤)")
+    p.add_argument("--device", metavar="기기", help="시뮬레이터 이름이나 UDID (기본: 켜져 있는 기기)")
+    if editing:
+        p.add_argument("--no-until", action="store_true", help="종료 조건을 없앰")
+        p.add_argument("--stop-on-fail", action="store_true", help="첫 실패에 멈추도록 되돌림")
+
+
+class _Parser(argparse.ArgumentParser):
+    def error(self, message):
+        message = re.sub(r",? ?'?_exec'?", "", message).replace("명령: ", "")
+        message = message.replace("invalid choice:", "없는 명령").replace("choose from", "쓸 수 있는 명령:")
+        message = message.replace("the following arguments are required:", "필요한 인자가 빠졌습니다:")
+        message = message.replace("unrecognized arguments:", "알 수 없는 인자:")
+        message = message.replace("expected one argument", "값이 필요합니다").replace("argument ", "")
+        self.exit(2, f"오류: {message}\n도움말: {self.prog} --help\n")
+
+
+def build_parser() -> argparse.ArgumentParser:
+    p = _Parser(
+        prog="simap",
+        description="iOS 시뮬레이터에서 탭·스와이프를 스크립트로 반복 실행합니다.",
+        epilog="처음이라면: simap setup → simap ui",
+    )
+    p.add_argument("--version", action="version", version=f"simap {__version__}")
+    p.add_argument("--dir", metavar="폴더", help="플로우와 루프를 둘 작업 폴더 (기본: 현재 폴더)")
+    sub = p.add_subparsers(dest="cmd", metavar="명령")
+
+    def add(name, fn, help_text, **kw):
+        sp = sub.add_parser(name, help=help_text, description=help_text, **kw)
+        sp.set_defaults(fn=fn)
+        return sp
+
+    add("setup", cmd_setup, "필요한 도구(AXe)를 설치하고 환경을 확인")
+    add("doctor", cmd_doctor, "환경 확인")
+    add("ui", cmd_ui, "웹 화면 열기: 화면에서 요소를 골라 플로우를 만들고 루프를 관리").add_argument(
+        "--port", type=int, default=8765
+    )
+    sub.choices["ui"].add_argument("--no-open", action="store_true", help="브라우저를 자동으로 열지 않음")
+    add("devices", cmd_devices, "시뮬레이터 목록")
+    add("boot", cmd_boot, "시뮬레이터 켜기").add_argument("device", metavar="기기")
+    sp = add("install", cmd_install, "시뮬레이터에 앱(.app) 설치")
+    sp.add_argument("app", metavar="앱경로")
+    sp.add_argument("--device", metavar="기기")
+    sp.add_argument("--launch", action="store_true", help="설치한 뒤 바로 실행")
+    sp = add("apps", cmd_apps, "설치된 앱과 번들 ID")
+    sp.add_argument("--device", metavar="기기")
+    sp.add_argument("--all", action="store_true", help="기본 앱도 표시")
+    add("tree", cmd_tree, "지금 화면의 요소와 추천 셀렉터").add_argument("--device", metavar="기기")
+    sp = add("record", cmd_record, "터미널에서 요소를 번호로 골라 플로우 만들기")
+    sp.add_argument("name", metavar="플로우이름")
+    sp.add_argument("--app", metavar="번들ID", help="맨 처음에 실행할 앱")
+    sp.add_argument("--device", metavar="기기")
+    sp.add_argument("--force", action="store_true", help="같은 이름의 플로우를 덮어씀")
+
+    sp = add("flow", cmd_flow, "플로우 보기·지우기")
+    fsub = sp.add_subparsers(dest="action", metavar="동작", required=True)
+    fsub.add_parser("list", help="플로우 목록")
+    fsub.add_parser("show", help="스텝 보기").add_argument("name")
+    fsub.add_parser("rm", help="지우기").add_argument("name")
+
+    sp = add("run", cmd_run, "플로우를 바로 실행 (기본 1회)")
+    sp.add_argument("flow", metavar="플로우", help="플로우 이름이나 YAML 파일 경로")
+    _add_rule_options(sp)
+    sp.add_argument("--save-as", metavar="루프이름", help="이 설정을 루프로 등록해 두기")
+    sp.add_argument("-v", "--verbose", action="store_true", help="스텝마다 한 줄씩 표시")
+
+    lp = add("loop", lambda a, w, b: (lp.print_help(), 0)[1], "루프 등록·수정·실행·중단")
+    lsub = lp.add_subparsers(dest="action", metavar="동작")
+
+    def ladd(name, fn, help_text):
+        sp = lsub.add_parser(name, help=help_text, description=help_text)
+        sp.set_defaults(fn=fn)
+        return sp
+
+    sp = ladd("add", cmd_loop_add, "루프 등록 (옵션 없이 실행하면 하나씩 물어봄)")
+    sp.add_argument("name", nargs="?", metavar="루프이름")
+    sp.add_argument("--flow", metavar="플로우")
+    _add_rule_options(sp)
+    ladd("list", cmd_loop_list, "루프와 최근 실행 상태")
+    ladd("show", cmd_loop_show, "루프 설정과 최근 실행 기록").add_argument("name")
+    sp = ladd("edit", cmd_loop_edit, "루프 설정 고치기 (준 옵션만 바뀜)")
+    sp.add_argument("name")
+    sp.add_argument("--flow", metavar="플로우")
+    _add_rule_options(sp, editing=True)
+    sp = ladd("copy", cmd_loop_copy, "루프 복제")
+    sp.add_argument("name")
+    sp.add_argument("new_name", metavar="새이름")
+    ladd("rm", cmd_loop_rm, "루프 지우기").add_argument("name")
+
+    for parent, prefix in ((lsub, ""), (sub, "")):
+        sp = parent.add_parser("start", help="루프 시작", description="루프 시작. Ctrl-C 한 번은 이번 회차 뒤에, 두 번은 바로 멈춤")
+        sp.set_defaults(fn=cmd_loop_start)
+        sp.add_argument("name", metavar="루프이름")
+        sp.add_argument("-b", "--background", action="store_true", help="터미널을 닫아도 계속 돌도록 백그라운드로 실행")
+        sp.add_argument("-v", "--verbose", action="store_true", help="스텝마다 한 줄씩 표시")
+        sp = parent.add_parser("stop", help="루프 멈추기", description="루프 멈추기 (기본: 이번 회차가 끝난 뒤)")
+        sp.set_defaults(fn=cmd_loop_stop)
+        sp.add_argument("name", metavar="루프이름")
+        sp.add_argument("--now", action="store_true", help="회차 도중이라도 바로 멈춤")
+        sp.add_argument("--wait", type=float, default=60, metavar="초", help="멈출 때까지 기다릴 최대 시간")
+        sp = parent.add_parser("status", help="실행 상태", description="실행 상태")
+        sp.set_defaults(fn=cmd_loop_status)
+        sp.add_argument("name", nargs="?", metavar="루프이름")
+    sub.add_parser("ls", help="루프와 최근 실행 상태").set_defaults(fn=cmd_loop_list)
+
+    sp = sub.add_parser("_exec")
+    sp.set_defaults(fn=cmd_exec)
+    sp.add_argument("run_id")
+    return p
+
+
+def main(argv: list[str] | None = None) -> int:
+    parser = build_parser()
+    # 숨긴 내부 명령이 도움말에 나오지 않게 한다
+    for action in parser._subparsers._group_actions:
+        action._choices_actions = [a for a in action._choices_actions if a.dest != "_exec"]
+        action.metavar = "명령"
+    args = parser.parse_args(argv)
+    if not getattr(args, "fn", None):
+        parser.print_help()
+        return 0
+    try:
+        ws = Workspace(args.dir)
+        return int(args.fn(args, ws, AxeBackend()) or 0)
+    except SimapError as e:
+        print(f"오류: {e}", file=sys.stderr)
+        return 1
+    except KeyboardInterrupt:
+        print("\n취소했습니다", file=sys.stderr)
+        return 130
+
+
+if __name__ == "__main__":
+    sys.exit(main())
