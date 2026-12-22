@@ -105,7 +105,7 @@ class App:
         device = self.device()
         owner = self.busy_with(device["udid"])
         if owner:
-            raise SimapError(f"'{owner}'이(가) 실행 중이라 지금은 조작할 수 없습니다. 먼저 멈추세요")
+            raise SimapError(f"'{owner}' 실행이 끝나거나 멈출 때까지는 조작할 수 없습니다")
         app = body.get("app") or None
         if step["do"] in ("launch", "terminate") and not step.get("app") and not app:
             raise SimapError("먼저 오른쪽에서 앱을 고르세요")
@@ -148,7 +148,7 @@ class App:
     def run_flow_once(self, name: str, body: dict) -> dict:
         """저장하지 않은 스텝도 그대로 1회 실행해 볼 수 있다."""
         flow = self._flow_from_body(name, body) if "steps" in body else self.ws.load_flow(name)
-        loop = Loop(name="", flow=flow.name, device=self.device()["udid"], times=1)
+        loop = Loop(name="", flow=flow.name, device=self.device()["udid"], times=int(body.get("times") or 1))
         return loopmod.start(self.ws, self.backend, loop, flow=flow, background=True)
 
     # 루프
@@ -174,7 +174,36 @@ class App:
         return new.to_dict()
 
     def start_loop(self, name: str) -> dict:
-        return loopmod.start(self.ws, self.backend, self.ws.get_loop(name), background=True)
+        # 기기를 정하지 않은 루프는 화면 위에서 고른 기기에서 돈다
+        return loopmod.start(self.ws, self.backend, self.ws.get_loop(name), background=True,
+                             default_device=self.udid)
+
+    def match(self, body: dict) -> dict:
+        """셀렉터가 지금 화면에서 몇 개와 맞는지. 루프 조건을 정할 때 미리 보여 준다."""
+        selector = sel.normalize(body.get("selector"))
+        if "point" in selector:
+            raise SimapError("좌표로는 조건을 만들 수 없습니다")
+        screen = self.backend.screen(self.device()["udid"])
+        return {"count": len(sel.find_all(screen, selector)), "visible": sel.is_visible(screen, selector),
+                "text": sel.describe(selector)}
+
+    def flow_targets(self) -> list[dict]:
+        """저장된 플로우들에서 쓴 요소. 지금 화면에 없는 요소를 조건으로 고를 때 쓴다."""
+        seen, out = set(), []
+        for name in self.ws.flow_names():
+            try:
+                flow = self.ws.load_flow(name)
+            except SimapError:
+                continue
+            for step in flow.steps:
+                target = step.get("target")
+                if not target or "point" in target:
+                    continue
+                key = json.dumps(target, sort_keys=True, ensure_ascii=False)
+                if key not in seen:
+                    seen.add(key)
+                    out.append({"selector": target, "text": sel.describe(target), "flow": name})
+        return out
 
     def stop_run(self, run_id: str, body: dict) -> dict:
         loopmod.request_stop(self.ws, run_id, body.get("mode", "after"))
@@ -255,6 +284,10 @@ def make_handler(app: App, port: int):
                 return {"apps": [a for a in app.backend.apps(app.device()["udid"]) if a["user"]]}
             if m == ("POST", "act"):
                 return app.act(self._body())
+            if m == ("POST", "match"):
+                return app.match(self._body())
+            if m == ("GET", "targets"):
+                return {"targets": app.flow_targets()}
             if m == ("POST", "device"):
                 return app.select_device(self._body())
             if m == ("POST", "install"):
@@ -292,12 +325,16 @@ def make_handler(app: App, port: int):
                     return app.stop_run(run_id, self._body())
                 if method == "GET" and len(p) == 4 and p[2] == "file":
                     fname = p[3]
-                    if "/" in fname or not fname.endswith(".png"):
+                    kinds = {".png": "image/png", ".json": "application/json; charset=utf-8"}
+                    suffix = "." + fname.rsplit(".", 1)[-1]
+                    if "/" in fname or fname.startswith(".") or suffix not in kinds:
+                        raise SimapError("볼 수 없는 파일입니다")
+                    if suffix == ".json" and not fname.startswith("fail-"):
                         raise SimapError("볼 수 없는 파일입니다")
                     path = app.ws.run_dir(run_id) / fname
                     if not path.exists():
                         raise SimapError("파일이 없습니다")
-                    return (path.read_bytes(), "image/png")
+                    return (path.read_bytes(), kinds[suffix])
             raise SimapError("없는 주소입니다")
 
         def do_GET(self):

@@ -410,7 +410,7 @@ def test_loop_copy는_같은_설정의_새_루프를_만든다(cli):
     cli("loop", "add", "아침", "--flow", "f", "--times", "3", "--pause", "1", "--keep-going")
     r = cli("loop", "copy", "아침", "저녁")
     assert r.code == 0
-    assert "'아침'을(를) '저녁'(으)로 복제했습니다" in r.out
+    assert "'아침' 루프를 복제해 '저녁' 루프를 만들었습니다" in r.out
     src, new = cli.loop("아침"), cli.loop("저녁")
     assert new == loopmod.Loop(**{**src.__dict__, "name": "저녁"})
 
@@ -563,7 +563,7 @@ def test_기기에서_다른_실행이_도는_중이면_start는_1이고_아무�
     finally:
         lock.release()
     assert r.code == 1
-    assert "오류: Fake Phone에서는 이미 '먼저 온 루프'이(가) 실행 중입니다" in r.err
+    assert "오류: Fake Phone에는 이미 실행 중인 것이 있습니다: '먼저 온 루프'" in r.err
     assert backend.taps() == []
     assert ws.runs() == []
 

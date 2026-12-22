@@ -245,6 +245,12 @@ class Workspace:
             state["status"] = "crashed"
             state["message"] = "실행하던 프로세스가 예기치 않게 끝났습니다"
         state["status_text"] = STATUS_KO.get(state["status"], state["status"])
+        state["stop_requested"] = None
+        if state["status"] in ACTIVE:
+            try:
+                state["stop_requested"] = (path.parent / "stop").read_text(encoding="utf-8").strip() or None
+            except OSError:
+                pass
         return state
 
     def runs(self, loop: str | None = None, limit: int = 20) -> list[dict]:
@@ -340,7 +346,7 @@ class DeviceLock:
                 holder = self.holder()
                 if holder:
                     raise SimapError(
-                        f"이 기기에서는 이미 '{holder.get('owner', '다른 실행')}'이(가) 실행 중입니다. "
+                        f"이 기기에는 이미 실행 중인 것이 있습니다: '{holder.get('owner', '다른 실행')}'. "
                         "끝나기를 기다리거나 먼저 멈추세요"
                     )
                 self.path.unlink(missing_ok=True)  # 죽은 프로세스가 남긴 잠금
@@ -377,6 +383,7 @@ def create_run(ws: Workspace, loop: Loop, flow: Flow, device: dict) -> str:
         "started": time.time(), "ended": None,
         "iteration": 0, "times": loop.times, "ok": 0, "failed": 0,
         "step_index": None, "step_total": len(flow.steps), "step_label": None,
+        "resting": False, "max_minutes": loop.max_minutes, "until": bool(loop.until),
         "message": None, "failures": [],
     }
     _write_state(d, state)
@@ -453,6 +460,8 @@ def execute_run(
         kind = event["kind"]
         if kind == "step_start":
             state.update(step_index=event["index"], step_label=event["label"])
+        if kind in ("pause", "iter_start"):
+            state["resting"] = kind == "pause"
         if stop_mode() and state["status"] == "running":
             state["status"] = "stopping"
         _write_state(d, state)
@@ -529,7 +538,8 @@ def execute_run(
         status, message = "failed", f"예상하지 못한 오류: {type(e).__name__}: {e}"
     finally:
         lock.release()
-        state.update(status=status, message=message, ended=time.time(), step_index=None, step_label=None)
+        state.update(status=status, message=message, ended=time.time(), step_index=None, step_label=None,
+                     resting=False)
         emit({"kind": "run_end", "status": status, "message": message,
               "iteration": state["iteration"], "ok": state["ok"], "failed": state["failed"]})
         events_file.close()
@@ -544,16 +554,20 @@ def start(
     flow: Flow | None = None,
     background: bool = False,
     on_event: Callable[[dict], None] | None = None,
+    default_device: str | None = None,
 ) -> dict:
-    """루프를 시작한다. 같은 기기에서 이미 도는 실행이 있으면 시작하지 않는다."""
+    """루프를 시작한다. 같은 기기에서 이미 도는 실행이 있으면 시작하지 않는다.
+
+    루프에 기기가 정해져 있지 않으면 default_device(웹 화면에서 고른 기기)를 쓴다.
+    """
     flow = flow or ws.load_flow(loop.flow)
     if not flow.steps:
         raise SimapError(f"'{flow.name}' 플로우에 스텝이 없습니다")
-    device = resolve_device(backend, loop.device)
+    device = resolve_device(backend, loop.device or default_device)
     holder = DeviceLock(device["udid"], "").holder()
     if holder:
         raise SimapError(
-            f"{device['name']}에서는 이미 '{holder.get('owner', '다른 실행')}'이(가) 실행 중입니다. "
+            f"{device['name']}에는 이미 실행 중인 것이 있습니다: '{holder.get('owner', '다른 실행')}'. "
             "끝나기를 기다리거나 먼저 멈추세요"
         )
     run_id = create_run(ws, loop, flow, device)

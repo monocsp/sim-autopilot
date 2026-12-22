@@ -79,13 +79,13 @@ def parse_step(raw) -> dict:
         if value:
             step["app"] = value
     elif kind in ("tap", "wait_visible", "wait_gone"):
-        step["target"], opts = _split_target(value, ("timeout",))
+        step["target"], opts = _split_target(value, ("timeout", "note"))
         step.update(opts)
     elif kind == "long_press":
-        step["target"], opts = _split_target(value, ("timeout", "seconds"))
+        step["target"], opts = _split_target(value, ("timeout", "note", "seconds"))
         step.update(opts)
     elif kind == "expect_text":
-        step["target"], opts = _split_target(value, ("timeout", "equals", "contains"))
+        step["target"], opts = _split_target(value, ("timeout", "note", "equals", "contains"))
         step.update(opts)
     elif kind == "type":
         step["text"] = value
@@ -117,9 +117,15 @@ def _validate(step: dict) -> dict:
         if "target" not in step:
             raise SimapError(f"{kind}에는 대상 요소가 필요합니다")
         step["target"] = normalize(step["target"])
-        allowed |= {"target", "timeout"}
+        allowed |= {"target", "timeout", "note"}
         if "timeout" in step:
             step["timeout"] = _number(step["timeout"], "timeout", 0, 600)
+        if "note" in step:  # 사람이 읽을 요소 이름. 실행에는 쓰지 않는다
+            note = str(step["note"]).strip()[:60] if isinstance(step["note"], (str, int, float)) else ""
+            if note:
+                step["note"] = note
+            else:
+                del step["note"]
         if kind != "tap" and kind != "long_press" and "point" in step["target"]:
             raise SimapError(f"{kind}는 좌표가 아니라 요소를 가리켜야 합니다")
     if kind in ("launch", "terminate"):
@@ -202,6 +208,12 @@ def dump_step(step: dict):
     raise SimapError(f"알 수 없는 동작 '{kind}'")
 
 
+def _target_text(step: dict) -> str:
+    """대상 요소의 문구. id만으로는 무엇인지 알기 어려우니 note가 있으면 앞에 붙인다."""
+    text = describe(step["target"])
+    return f"‘{step['note']}’ {text}" if step.get("note") else text
+
+
 def label(step: dict) -> str:
     """스텝을 사람이 읽는 한 줄로 바꾼다."""
     kind = step["do"]
@@ -210,9 +222,9 @@ def label(step: dict) -> str:
     if kind == "terminate":
         return f"앱 종료 {step.get('app', '')}".strip()
     if kind == "tap":
-        return f"탭 {describe(step['target'])}"
+        return f"탭 {_target_text(step)}"
     if kind == "long_press":
-        return f"{step['seconds']:g}초 길게 누르기 {describe(step['target'])}"
+        return f"{step['seconds']:g}초 길게 누르기 {_target_text(step)}"
     if kind == "type":
         return "입력 “{}”".format(step["text"].replace("\n", "⏎"))
     if kind == "swipe":
@@ -221,13 +233,13 @@ def label(step: dict) -> str:
         f, t = step["from"], step["to"]
         return f"스와이프 ({f[0]:.2f}, {f[1]:.2f}) → ({t[0]:.2f}, {t[1]:.2f})"
     if kind == "wait_visible":
-        return f"나타날 때까지 대기 {describe(step['target'])}"
+        return f"나타날 때까지 대기 {_target_text(step)}"
     if kind == "wait_gone":
-        return f"사라질 때까지 대기 {describe(step['target'])}"
+        return f"사라질 때까지 대기 {_target_text(step)}"
     if kind == "expect_text":
         if "equals" in step:
             return f"글자 확인 {describe(step['target'])} = “{step['equals']}”"
-        return f"글자 확인 {describe(step['target'])} ∋ “{step['contains']}”"
+        return f"글자 확인 {describe(step['target'])}에 “{step['contains']}” 포함"
     if kind == "sleep":
         return f"{step['seconds']:g}초 쉬기"
     if kind == "press":
