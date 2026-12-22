@@ -1,0 +1,6 @@
+app: dev.simap.demo
+steps:
+- launch
+- tap: {id: add-button}
+- tap: 더하기
+- expect_text: {id: count-label, equals: '횟수: 2'}
