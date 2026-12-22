@@ -9,7 +9,7 @@ import sys
 import time
 from dataclasses import replace
 
-from . import __version__, flow as flowmod, loops as loopmod, selectors as sel
+from . import __version__, flow as flowmod, loops as loopmod, schedule, selectors as sel
 from .backend import AXE_VERSION, AxeBackend, find_axe, install_axe
 from .errors import SimapError
 from .loops import ACTIVE, Loop, Workspace
@@ -159,6 +159,14 @@ def _loop_from_args(args, name: str, flow: str, base: Loop | None = None) -> Loo
         doc["on_fail"] = "continue"
     if getattr(args, "stop_on_fail", False):
         doc["on_fail"] = "stop"
+    given = [k for k in ("at", "daily", "every_minutes") if getattr(args, k, None) is not None]
+    if len(given) > 1:
+        raise SimapError("--at, --daily, --every-minutes는 하나만 쓸 수 있습니다")
+    if given:
+        value = getattr(args, given[0])
+        doc["schedule"] = {given[0]: schedule.at_from_arg(value) if given[0] == "at" else value}
+    if getattr(args, "no_schedule", False):
+        doc.pop("schedule", None)
     return loopmod.loop_from_doc(name, doc)
 
 
@@ -449,8 +457,17 @@ def cmd_loop_add(args, ws, backend):
         )
     ws.save_loop(loop, replace=False)
     print(f"'{loop.name}' 루프를 등록했습니다: {loop.flow} · {loop.rule_text()}")
-    print(f"시작: simap start {loop.name}")
+    if loop.schedule:
+        _print_schedule_hint(loop)
+    else:
+        print(f"시작: simap start {loop.name}")
     return 0
+
+
+def _print_schedule_hint(loop: Loop) -> None:
+    when = schedule.format_time(schedule.next_run(loop.schedule, None))
+    print(f"예약: {schedule.text(loop.schedule)} (다음 실행 {when})")
+    print("예약은 `simap ui`나 `simap scheduler`가 켜져 있는 동안에만 실행됩니다")
 
 
 def cmd_loop_list(args, ws, backend):
@@ -459,6 +476,7 @@ def cmd_loop_list(args, ws, backend):
         print("등록된 루프가 없습니다. `simap loop add`로 등록하세요")
         return 0
     rows = []
+    states = schedule.load_state(ws)
     for loop in loops.values():
         run = ws.latest_run(loop.name)
         if not run:
@@ -468,8 +486,13 @@ def cmd_loop_list(args, ws, backend):
         else:
             ago = _duration(time.time() - (run["ended"] or run["started"]))
             status = f"{run['status_text']} {_progress(run)} · {ago} 전"
-        rows.append([loop.name, loop.flow, loop.rule_text(), status])
-    _table(rows, ["루프", "플로우", "규칙", "상태"])
+        sched = schedule.info(ws, loop, states)
+        booked = f"{sched['schedule_text']} (다음 {schedule.format_time(sched['next_run'])})" if loop.schedule else "-"
+        rows.append([loop.name, loop.flow, loop.rule_text(), booked, status])
+    if any(r[3] != "-" for r in rows):
+        _table(rows, ["루프", "플로우", "규칙", "예약", "상태"])
+    else:
+        _table([r[:3] + r[4:] for r in rows], ["루프", "플로우", "규칙", "상태"])
     return 0
 
 
@@ -484,6 +507,13 @@ def cmd_loop_show(args, ws, backend):
     print(f"  최대 실행 시간: {f'{loop.max_minutes:g}분' if loop.max_minutes is not None else '정하지 않음'}")
     print(f"  회차 사이 쉬기: {loop.pause:g}초")
     print(f"  회차가 실패하면: {'다음 회차로 넘어감' if loop.on_fail == 'continue' else '멈춤'}")
+    if loop.schedule:
+        sched = schedule.info(ws, loop)
+        print(f"  예약: {sched['schedule_text']} (다음 실행 {schedule.format_time(sched['next_run'])})")
+        if sched["schedule_note"]:
+            print(f"        {sched['schedule_note']}")
+    else:
+        print("  예약: 없음")
     runs = ws.runs(loop.name, limit=5)
     if runs:
         print("  최근 실행")
@@ -576,6 +606,32 @@ def cmd_loop_status(args, ws, backend):
     return 0
 
 
+def cmd_scheduler(args, ws, backend):
+    """예약된 루프를 때가 되면 시작한다. Ctrl-C로 끝낸다."""
+    import threading
+
+    booked = [loop for loop in ws.loops().values() if loop.schedule]
+    print(f"스케줄러를 켰습니다. 작업 폴더: {ws.root}")
+    if not booked:
+        print("예약된 루프가 아직 없습니다. `simap loop edit 이름 --daily 09:00`처럼 예약하세요")
+    states = schedule.load_state(ws)
+    for loop in booked:
+        sched = schedule.info(ws, loop, states)
+        print(f"  {loop.name}: {sched['schedule_text']} (다음 실행 {schedule.format_time(sched['next_run'])})")
+    print("끝내려면 Ctrl-C. 끄면 예약은 실행되지 않습니다. 이미 시작된 루프는 계속 돕니다.")
+    stop = threading.Event()
+
+    def report(action: dict) -> None:
+        stamp = time.strftime("%H:%M:%S")
+        print(f"{stamp}  {action['loop']}: {action['note']}" if action["loop"] else f"{stamp}  {action['note']}", flush=True)
+
+    try:
+        schedule.run_forever(ws, backend, stop, interval=args.interval, on_action=report)
+    except KeyboardInterrupt:
+        print()
+    return 0
+
+
 def cmd_ui(args, ws, backend):
     from .server import serve
 
@@ -591,7 +647,7 @@ def cmd_exec(args, ws, backend):
     return 0 if state["status"] == "done" and not state["failed"] else 1
 
 
-def _add_rule_options(p, *, editing: bool = False):
+def _add_rule_options(p, *, editing: bool = False, schedulable: bool = True):
     p.add_argument("--times", type=int, metavar="N", help="N번 반복 (실패한 회차도 한 번으로 셈)")
     p.add_argument("--until-visible", metavar="요소", help="이 요소가 보이면 끝. 라벨 또는 id=값")
     p.add_argument("--until-gone", metavar="요소", help="이 요소가 사라지면 끝")
@@ -599,7 +655,12 @@ def _add_rule_options(p, *, editing: bool = False):
     p.add_argument("--pause", type=float, metavar="초", help="한 회차가 끝난 뒤 쉬는 시간")
     p.add_argument("--keep-going", action="store_true", help="회차가 실패해도 다음 회차로 넘어감 (기본: 첫 실패에 멈춤)")
     p.add_argument("--device", metavar="기기", help="시뮬레이터 이름이나 UDID (기본: 켜져 있는 기기)")
+    if schedulable:
+        p.add_argument("--at", metavar="시각", help="예약: 한 번. '09:00'(다음에 오는 그 시각)이나 '2026-12-24 09:00'")
+        p.add_argument("--daily", metavar="시:분", help="예약: 매일 이 시각")
+        p.add_argument("--every-minutes", type=float, metavar="분", help="예약: 이 간격마다")
     if editing:
+        p.add_argument("--no-schedule", action="store_true", help="예약을 없앰")
         p.add_argument("--no-until", action="store_true", help="종료 조건을 없앰")
         p.add_argument("--stop-on-fail", action="store_true", help="첫 실패에 멈추도록 되돌림")
 
@@ -638,6 +699,8 @@ def build_parser() -> argparse.ArgumentParser:
 
     add("setup", cmd_setup, "필요한 도구(AXe)를 설치하고 환경을 확인")
     add("doctor", cmd_doctor, "환경 확인")
+    add("scheduler", cmd_scheduler, "예약된 루프를 때가 되면 시작 (켜 두는 동안만)").add_argument(
+        "--interval", type=float, default=5.0, metavar="초", help="예약을 확인하는 간격 (기본 5초)")
     add("ui", cmd_ui, "웹 화면 열기: 화면에서 요소를 골라 플로우를 만들고 루프를 관리").add_argument(
         "--port", type=int, default=8765
     )
@@ -666,7 +729,7 @@ def build_parser() -> argparse.ArgumentParser:
 
     sp = add("run", cmd_run, "플로우를 바로 실행 (기본 1회)")
     sp.add_argument("flow", metavar="플로우", help="플로우 이름이나 YAML 파일 경로")
-    _add_rule_options(sp)
+    _add_rule_options(sp, schedulable=False)
     sp.add_argument("--save-as", metavar="루프이름", help="이 설정을 루프로 등록해 두기")
     sp.add_argument("-v", "--verbose", action="store_true", help="스텝마다 한 줄씩 표시")
 

@@ -337,6 +337,7 @@ def test_loop_show는_설정을_보여_준다(cli):
         "  최대 실행 시간: 정하지 않음",
         "  회차 사이 쉬기: 1초",
         "  회차가 실패하면: 멈춤",
+        "  예약: 없음",
     ]
 
 
@@ -987,3 +988,36 @@ def test_selector_arg의_nth는_정수다():
 def test_selector_arg는_쓸_수_없는_셀렉터를_거부한다(text):
     with pytest.raises(SimapError):
         _selector_arg(text)
+
+
+# 예약 ------------------------------------------------------------------
+
+def test_loop_add에_예약을_붙이면_다음_실행과_스케줄러_안내가_나온다(cli):
+    cli.flow()
+    r = cli("loop", "add", "아침", "--flow", "f", "--times", "3", "--daily", "09:00")
+    assert r.code == 0
+    assert "예약: 매일 09:00 (다음 실행" in r.out
+    assert "`simap ui`나 `simap scheduler`가 켜져 있는 동안에만" in r.out
+    assert "시작: simap start" not in r.out
+    show = cli("loop", "show", "아침").out
+    assert "  예약: 매일 09:00 (다음 실행" in show
+    assert "예약" in cli("ls").out.splitlines()[0]
+
+
+def test_loop_edit로_예약을_바꾸고_없앤다(cli):
+    cli.flow()
+    cli("loop", "add", "아침", "--flow", "f", "--times", "3", "--daily", "09:00")
+    assert "30분마다" in cli("loop", "edit", "아침", "--every-minutes", "30").out + cli("loop", "show", "아침").out
+    assert cli("loop", "edit", "아침", "--no-schedule").code == 0
+    assert "  예약: 없음" in cli("loop", "show", "아침").out
+    assert "예약" not in cli("ls").out.splitlines()[0], "예약이 하나도 없으면 예약 열을 그리지 않는다"
+
+
+def test_예약_옵션은_하나만_쓸_수_있고_지난_시각은_거부한다(cli):
+    cli.flow()
+    r = cli("loop", "add", "둘", "--flow", "f", "--times", "1", "--daily", "09:00", "--every-minutes", "5")
+    assert r.code == 1 and "하나만" in r.err
+    r = cli("loop", "add", "과거", "--flow", "f", "--times", "1", "--at", "2020-01-01 09:00")
+    assert r.code == 1 and "이미 지났습니다" in r.err
+    r = cli("run", "f", "--daily", "09:00")
+    assert r.code == 2, "바로 실행에는 예약 옵션이 없다"

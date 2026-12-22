@@ -143,6 +143,7 @@ ol.steps .text:hover { text-decoration: underline; }
 .bar > div { height: 100%; background: var(--muted); }
 .progress { display: flex; gap: 4px 16px; flex-wrap: wrap; margin-top: 8px; font-size: 13px; font-variant-numeric: tabular-nums; }
 .card .buttons { margin-top: 12px; }
+.card .booked { margin-top: 6px; }
 .failure { margin-top: 10px; padding: 8px 10px; border-radius: 6px; background: var(--bad-soft); color: var(--bad); font-size: 13px; }
 .failure a { color: inherit; }
 .failure .links { display: flex; gap: 12px; flex-wrap: wrap; align-items: center; margin-top: 6px; }
@@ -317,6 +318,21 @@ details .body { display: grid; gap: 12px; margin-top: 10px; }
         <option value="continue">로그만 남기고 다음 회차로 넘어감</option>
       </select>
     </div>
+    <div>
+      <label for="lf-sched">예약</label>
+      <div class="inline">
+        <select id="lf-sched" name="lf-sched">
+          <option value="">예약 안 함 (직접 시작)</option>
+          <option value="at">한 번, 정한 시각에</option>
+          <option value="daily">매일 같은 시각에</option>
+          <option value="every">일정한 간격으로</option>
+        </select>
+        <input type="datetime-local" id="lf-sched-at" name="lf-sched-at" aria-label="시작할 날짜와 시각" hidden>
+        <input type="time" id="lf-sched-daily" name="lf-sched-daily" value="09:00" aria-label="매일 시작할 시각" hidden>
+        <span class="inline" id="lf-sched-every-wrap" hidden><input type="number" id="lf-sched-every" name="lf-sched-every" min="1" max="10080" step="any" value="30" aria-label="간격(분)"> 분마다</span>
+      </div>
+      <p class="small muted" id="lf-sched-note" style="margin-top:6px" hidden>예약은 이 화면을 띄운 simap ui나 simap scheduler가 켜져 있고 컴퓨터가 깨어 있을 때만 실행됩니다. 그때 꺼져 있었다면 나중에 몰아서 실행하지 않습니다. 기기가 다른 실행에 쓰이는 중이면 그 차례는 건너뜁니다.</p>
+    </div>
     <details id="lf-more">
       <summary>추가 설정: 실행 기기, 최대 실행 시간</summary>
       <div class="body">
@@ -340,7 +356,7 @@ details .body { display: grid; gap: 12px; margin-top: 10px; }
       <button type="button" id="lf-cancel">취소</button>
       <span class="grow"></span>
       <button type="button" id="lf-save">저장</button>
-      <button type="submit" id="lf-save-start" class="primary">저장하고 시작</button>
+      <button type="button" id="lf-save-start" class="primary">저장하고 시작</button>
     </div>
   </form>
 </dialog>
@@ -987,6 +1003,12 @@ function loopCard(loop) {
     run ? h("span", { class: "pill " + run.status }, run.status_text) : h("span", { class: "pill" }, "실행한 적 없음"),
     h("span", { class: "muted small" }, `${loop.flow} 플로우 · ${active ? `${run.device.name} · ${run.device.os}` : deviceName(loop.device)}`))];
   kids.push(h("p", { class: "muted", style: "margin-top:4px" }, loop.rule));
+  if (loop.schedule) {
+    const next = loop.next_run ? `다음 실행 ${whenText(loop.next_run)}` : "더 실행할 예약이 없습니다";
+    kids.push(h("p", { class: "booked small" }, h("span", { class: "pill" }, "예약"), ` ${loop.schedule_text} · ${next}`,
+      !S.state.scheduler && " · 스케줄러가 꺼져 있어 실행되지 않습니다"));
+    if (loop.schedule_note) kids.push(h("p", { class: "small muted" }, loop.schedule_note));
+  }
   if (run) {
     const done = run.ok + run.failed, parts = [];
     if (active) {
@@ -1092,10 +1114,31 @@ function untilShort() {
   const opt = $("lf-until-el").selectedOptions[0];
   return opt && opt.value ? opt.dataset.short : "?";
 }
+function scheduleOf() {
+  const kind = $("lf-sched").value;
+  if (kind === "at") return $("lf-sched-at").value ? { at: $("lf-sched-at").value.replace("T", " ").slice(0, 16) } : null;
+  if (kind === "daily") return $("lf-sched-daily").value ? { daily: $("lf-sched-daily").value.slice(0, 5) } : null;
+  if (kind === "every") return numOf("lf-sched-every") ? { every_minutes: numOf("lf-sched-every") } : null;
+  return null;
+}
+function scheduleText(s) {
+  if (!s) return "";
+  return s.at ? `${s.at}에 한 번` : s.daily ? `매일 ${s.daily}` : `${s.every_minutes}분마다`;
+}
+const pad2 = (n) => String(n).padStart(2, "0");
+const localStamp = (d) => `${d.getFullYear()}-${pad2(d.getMonth() + 1)}-${pad2(d.getDate())}T${pad2(d.getHours())}:${pad2(d.getMinutes())}`;
+// 다음 실행 시각을 오늘·내일 기준으로 읽기 쉽게 적는다
+function whenText(ts) {
+  const d = new Date(ts * 1000), now = new Date();
+  const days = Math.round((new Date(d.getFullYear(), d.getMonth(), d.getDate()) - new Date(now.getFullYear(), now.getMonth(), now.getDate())) / 86400000);
+  const day = days === 0 ? "오늘" : days === 1 ? "내일" : `${d.getMonth() + 1}월 ${d.getDate()}일`;
+  return `${day} ${pad2(d.getHours())}:${pad2(d.getMinutes())}`;
+}
 // 폼에 보이는 모든 설정을 보낸다. 고치지 않은 설정(기기, 최대 시간)도 함께 가므로 저장해도 사라지지 않는다
 function formLoop() {
   const m = mode();
   const body = { flow: $("lf-flow").value, pause: numOf("lf-pause") || 0, on_fail: $("lf-fail").value, device: $("lf-device").value || null };
+  body.schedule = scheduleOf();
   if (m === "times") { body.times = numOf("lf-times"); body.max_minutes = numOf("lf-limit"); }
   if (m === "minutes") body.max_minutes = numOf("lf-minutes");
   if (m === "until") {
@@ -1119,7 +1162,8 @@ function describeForm() {
   const pause = b.pause ? ` 한 회차가 끝나면 ${b.pause}초 쉽니다.` : "";
   const failText = b.on_fail === "continue" ? " 실패한 회차도 횟수에 넣고 계속합니다." : " 한 번이라도 실패하면 멈춥니다.";
   const dev = b.device ? ` 기기는 ${deviceName(b.device)}입니다.` : "";
-  $("lf-summary").textContent = `‘${b.flow || "?"}’ 플로우를 ${rule}${pause}${failText}${dev}`;
+  const booked = $("lf-sched").value ? ` ${b.schedule ? scheduleText(b.schedule) : "예약 시각을 정하면 그때"} 자동으로 시작합니다.` : "";
+  $("lf-summary").textContent = `‘${b.flow || "?"}’ 플로우를 ${rule}${pause}${failText}${dev}${booked}`;
   // 자동 이름에는 이름에 쓸 수 있는 글자만 남긴다 (따옴표나 #은 뺀다)
   if (!S.nameTouched) $("lf-name").value = b.flow
     ? `${b.flow} ${short}`.replace(/[^\p{L}\p{N}_ .\-]/gu, "").replace(/\s+/g, " ").trim().slice(0, 60) : "";
@@ -1130,6 +1174,12 @@ function syncMode() {
   document.querySelectorAll("[data-mode]").forEach((n) => { n.hidden = n.dataset.mode !== m; });
   $("lf-manual").hidden = $("lf-until-el").value !== "__manual";
   $("lf-limit-row").hidden = m === "minutes";
+  const sk = $("lf-sched").value;
+  $("lf-sched-at").hidden = sk !== "at"; $("lf-sched-daily").hidden = sk !== "daily";
+  $("lf-sched-every-wrap").hidden = sk !== "every"; $("lf-sched-note").hidden = !sk;
+  // 예약을 걸면 기본 동작은 '저장'이다. 지금 바로도 돌리고 싶을 때만 시작 버튼을 쓴다
+  $("lf-save").textContent = sk ? "예약 저장" : "저장"; $("lf-save").className = sk ? "primary" : "";
+  $("lf-save-start").textContent = sk ? "저장하고 지금도 시작" : "저장하고 시작"; $("lf-save-start").className = sk ? "" : "primary";
   describeForm();
   clearTimeout(matchTimer);
   if (m === "until") matchTimer = setTimeout(showMatch, 300); else $("lf-match").hidden = true;
@@ -1201,6 +1251,12 @@ async function openLoopForm(loop, flowName, asCopy) {
   const known = loop && loop.device ? st.devices.find((d) => d.udid === loop.device || d.name === loop.device) : null;
   if (loop && loop.device && !known) $("lf-device").append(h("option", { value: loop.device }, loop.device));
   $("lf-device").value = loop && loop.device ? (known ? known.udid : loop.device) : "";
+  const sc = loop && !asCopy ? loop.schedule : null;
+  $("lf-sched").value = !sc ? "" : sc.at ? "at" : sc.daily ? "daily" : "every";
+  $("lf-sched-at").value = sc && sc.at ? sc.at.replace(" ", "T") : localStamp(new Date(Date.now() + 10 * 60000));
+  $("lf-sched-at").min = localStamp(new Date());
+  $("lf-sched-daily").value = sc && sc.daily ? sc.daily : "09:00";
+  $("lf-sched-every").value = sc && sc.every_minutes ? sc.every_minutes : 30;
   $("lf-more").open = !!(loop && (loop.device || $("lf-limit").value));
   $("lf-error").hidden = true; $("lf-match").hidden = true;
   const active = !!(loop && !asCopy && loop.run && ACTIVE.includes(loop.run.status));
@@ -1227,6 +1283,11 @@ async function saveLoop(thenStart) {
   if (m === "until" && !body.times && !body.max_minutes) {
     return say("조건이 끝내 안 되면 루프가 끝나지 않습니다. 최대 횟수를 적거나 추가 설정에서 최대 실행 시간을 정하세요", "lf-until-max");
   }
+  const sk = $("lf-sched").value;
+  if (sk && !body.schedule) return say("예약할 시각이나 간격을 적으세요", sk === "at" ? "lf-sched-at" : sk === "daily" ? "lf-sched-daily" : "lf-sched-every");
+  if (sk === "at" && new Date($("lf-sched-at").value) <= new Date() && !(S.editing && S.state.loops.find((l) => l.name === S.editing)?.schedule?.at === body.schedule.at)) {
+    return say("예약 시각이 이미 지났습니다. 앞으로 올 시각으로 정하세요", "lf-sched-at");
+  }
   if (!name) return say("루프 이름을 적으세요", "lf-name");
   if (S.editing) body.rename_from = S.editing; else body.create = true;
   const button = thenStart ? $("lf-save-start") : $("lf-save");
@@ -1238,11 +1299,18 @@ async function saveLoop(thenStart) {
     if (thenStart) { try { await api("POST", `loops/${enc(name)}/start`); } catch (e) { startError = e.message; } }
     await refreshState(); show("loops");
     if (startError) toast(`‘${name}’ 루프는 저장했지만 시작하지 못했습니다. ${startError}`, true);
-    else toast(thenStart ? `‘${name}’ 저장하고 시작했습니다` : `‘${name}’ 저장했습니다`);
+    else if (thenStart) toast(`‘${name}’ 저장하고 시작했습니다`);
+    else toast(body.schedule ? `‘${name}’ 예약했습니다: ${scheduleText(body.schedule)}` : `‘${name}’ 저장했습니다`);
   });
 }
 $("lf-save").onclick = () => saveLoop(false);
-$("loop-form").addEventListener("submit", (e) => { e.preventDefault(); saveLoop(!$("lf-save-start").hidden); });
+$("lf-save-start").onclick = () => saveLoop(true);
+$("loop-form").addEventListener("submit", (e) => e.preventDefault());
+$("loop-form").addEventListener("keydown", (e) => {
+  if (e.key !== "Enter" || e.target.tagName !== "INPUT" || e.target.type === "radio" || e.isComposing) return;
+  e.preventDefault();
+  saveLoop(!$("lf-save-start").hidden && !$("lf-sched").value);  // 강조된 버튼과 같은 동작: 예약이 있으면 저장만 한다
+});
 $("new-loop").onclick = () => openLoopForm(null);
 
 // 시작

@@ -12,7 +12,7 @@ from importlib import resources
 from pathlib import Path
 from urllib.parse import parse_qs, unquote, urlparse
 
-from . import flow as flowmod, loops as loopmod, selectors as sel
+from . import flow as flowmod, loops as loopmod, schedule, selectors as sel
 from .errors import SimapError
 from .loops import ACTIVE, Loop, Workspace
 from .runner import Runner
@@ -24,6 +24,22 @@ class App:
         self.backend = backend
         self.udid: str | None = None
         self.input_lock = threading.Lock()  # 시뮬레이터 조작은 한 번에 하나씩
+        self.scheduler_on = False
+        self._scheduler_stop = threading.Event()
+
+    def start_scheduler(self, interval: float = 5.0) -> None:
+        """예약된 루프를 이 서버가 켜져 있는 동안 때맞춰 시작한다."""
+        if self.scheduler_on:
+            return
+        self.scheduler_on = True
+        threading.Thread(
+            target=schedule.run_forever, args=(self.ws, self.backend, self._scheduler_stop),
+            kwargs={"interval": interval, "default_device": lambda: self.udid}, daemon=True,
+        ).start()
+
+    def stop_scheduler(self) -> None:
+        self._scheduler_stop.set()
+        self.scheduler_on = False
 
     # 기기
     def device(self) -> dict:
@@ -55,12 +71,14 @@ class App:
             except SimapError as e:
                 flows.append({"name": name, "error": str(e)})
         loops, loops_error = [], None
+        sched_states = schedule.load_state(self.ws)
         try:
             for loop in self.ws.loops().values():
                 item = loop.to_dict()
                 if loop.until:
                     item["until_text"] = flowmod.condition_label(loop.until)
                 item["run"] = self.ws.latest_run(loop.name)
+                item.update(schedule.info(self.ws, loop, sched_states))
                 loops.append(item)
         except SimapError as e:
             loops_error = str(e)
@@ -72,6 +90,7 @@ class App:
             "flows": flows,
             "loops": loops,
             "loops_error": loops_error,
+            "scheduler": self.scheduler_on,
         }
 
     def elements(self) -> dict:
@@ -153,7 +172,7 @@ class App:
 
     # 루프
     def put_loop(self, name: str, body: dict) -> dict:
-        doc = {k: body[k] for k in ("flow", "device", "times", "until", "max_minutes", "pause", "on_fail")
+        doc = {k: body[k] for k in ("flow", "device", "times", "until", "max_minutes", "pause", "on_fail", "schedule")
                if body.get(k) not in (None, "")}
         loop = loopmod.loop_from_doc(name, doc)
         old_name = body.get("rename_from")
@@ -352,8 +371,10 @@ def make_handler(app: App, port: int):
     return Handler
 
 
-def make_server(ws: Workspace, backend, port: int = 8765) -> ThreadingHTTPServer:
+def make_server(ws: Workspace, backend, port: int = 8765, *, scheduler: bool = False) -> ThreadingHTTPServer:
     app = App(ws, backend)
+    if scheduler:
+        app.start_scheduler()
     last_error = None
     for candidate in range(port, port + 20):
         try:
@@ -366,11 +387,12 @@ def make_server(ws: Workspace, backend, port: int = 8765) -> ThreadingHTTPServer
 
 
 def serve(ws: Workspace, backend, *, port: int = 8765, open_browser: bool = True) -> int:
-    server = make_server(ws, backend, port)
+    server = make_server(ws, backend, port, scheduler=True)
     url = f"http://127.0.0.1:{server.server_address[1]}"
     print(f"simap 화면: {url}")
     print(f"작업 폴더: {ws.root}")
     print("끝내려면 Ctrl-C. 백그라운드로 시작한 루프는 이 화면을 닫아도 계속 돕니다.")
+    print("예약한 루프는 이 서버가 켜져 있는 동안 때맞춰 시작됩니다.")
     if open_browser:
         threading.Timer(0.3, webbrowser.open, args=(url,)).start()
     try:
