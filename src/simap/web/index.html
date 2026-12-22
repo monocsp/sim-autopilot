@@ -132,6 +132,21 @@ ol.steps .text:hover { text-decoration: underline; }
 
 .loops-head { display: flex; align-items: center; justify-content: space-between; margin-bottom: 16px; gap: 12px; flex-wrap: wrap; }
 .loops-head h2 { font-size: 17px; }
+#confirm-body { white-space: pre-line; }
+.map-start { display: flex; gap: 10px; align-items: end; flex-wrap: wrap; margin-bottom: 12px; }
+.map-start label { display: block; margin-bottom: 4px; }
+.map-start select { min-width: 260px; }
+#map-progress { margin-bottom: 12px; padding: 8px 10px; border-radius: 6px; background: var(--accent-soft); display: flex; gap: 12px; align-items: center; flex-wrap: wrap; }
+#map-summary { margin: 16px 0 12px; }
+.map-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(300px, 1fr)); gap: 12px; }
+.map-card { display: grid; grid-template-columns: 96px 1fr; gap: 12px; align-items: start; }
+.map-card img { width: 96px; border: 1px solid var(--line); border-radius: 10px; display: block; }
+.map-card h3 { font-size: 15px; }
+.map-card ul { list-style: none; margin: 8px 0; padding: 0; font-size: 13px; }
+.map-card li { padding: 2px 0; }
+.map-card li.off { color: var(--muted); }
+.map-card .save { display: flex; gap: 6px; flex-wrap: wrap; }
+.map-card .save input { flex: 1; min-width: 110px; }
 .cards { display: grid; gap: 12px; }
 .card h3 { font-size: 15px; }
 .card .top { display: flex; align-items: baseline; gap: 10px; flex-wrap: wrap; }
@@ -175,6 +190,7 @@ details .body { display: grid; gap: 12px; margin-top: 10px; }
   <nav aria-label="화면">
     <button id="nav-build" aria-current="page">플로우 만들기</button>
     <button id="nav-loops">루프</button>
+    <button id="nav-map">화면 지도</button>
   </nav>
   <span class="grow"></span>
   <label for="device" style="margin:0">시뮬레이터</label>
@@ -263,6 +279,21 @@ details .body { display: grid; gap: 12px; margin-top: 10px; }
       <button class="primary" id="new-loop">새 루프 등록</button>
     </div>
     <div class="cards" id="cards"></div>
+  </section>
+  <section id="view-map" hidden>
+    <div class="loops-head"><h2>화면 지도</h2></div>
+    <p class="muted">앱의 버튼을 하나씩 눌러 보며 어떤 화면이 있고 무엇을 누르면 어디로 가는지 기록합니다. 지도에서 화면을 고르면 거기까지 가는 플로우를 만듭니다.</p>
+    <div class="map-start">
+      <div>
+        <label for="map-app">앱</label>
+        <select id="map-app" name="map-app" autocomplete="off"></select>
+      </div>
+      <button class="primary" id="map-go">탐색 시작</button>
+    </div>
+    <div id="map-progress" role="status" hidden><span id="map-progress-text"></span><button id="map-stop">멈추기</button></div>
+    <p id="map-error" class="error" hidden></p>
+    <div id="map-summary"></div>
+    <div id="map-grid" class="map-grid"></div>
   </section>
 </main>
 
@@ -373,6 +404,12 @@ details .body { display: grid; gap: 12px; margin-top: 10px; }
   </form>
 </dialog>
 
+<dialog id="shot-dialog" aria-label="화면 크게 보기">
+  <form method="dialog">
+    <img id="shot-big" alt="" style="max-height:78vh;max-width:100%;display:block;margin:0 auto 12px;border-radius:12px">
+    <div class="row"><span class="grow"></span><button value="cancel">닫기</button></div>
+  </form>
+</dialog>
 <div id="toast" role="status" aria-live="polite" hidden></div>
 
 <script>
@@ -411,7 +448,7 @@ function toast(text, bad, sticky) {
   const t = $("toast");
   clearTimeout(toastTimer);
   t.className = bad ? "bad" : ""; t.hidden = false;
-  t.replaceChildren(h("span", {}, text), bad && h("button", { type: "button", onclick: hideToast }, "닫기"));
+  t.replaceChildren(h("span", {}, text), ...(bad ? [h("button", { type: "button", onclick: hideToast }, "닫기")] : []));
   if (!bad && !sticky) toastTimer = setTimeout(hideToast, 3000);
 }
 function hideToast() { clearTimeout(toastTimer); $("toast").hidden = true; }
@@ -485,16 +522,19 @@ function show(view, fromHash) {
   S.view = view;
   $("view-build").hidden = view !== "build";
   $("view-loops").hidden = view !== "loops";
-  for (const [id, v] of [["nav-build", "build"], ["nav-loops", "loops"]]) {
+  $("view-map").hidden = view !== "map";
+  for (const [id, v] of [["nav-build", "build"], ["nav-loops", "loops"], ["nav-map", "map"]]) {
     if (v === view) $(id).setAttribute("aria-current", "page"); else $(id).removeAttribute("aria-current");
   }
   if (!fromHash && location.hash !== "#" + view) history.replaceState(null, "", "#" + view);
   if (S.state) renderHeader();
-  if (view === "loops") renderLoops(true); else refreshScreen();
+  if (view === "loops") renderLoops(true); else if (view === "map") openMap(); else refreshScreen();
 }
 $("nav-build").onclick = () => show("build");
 $("nav-loops").onclick = () => show("loops");
-window.addEventListener("hashchange", () => show(location.hash === "#loops" ? "loops" : "build", true));
+$("nav-map").onclick = () => show("map");
+const viewOfHash = () => ({ "#loops": "loops", "#map": "map" })[location.hash] || "build";
+window.addEventListener("hashchange", () => show(viewOfHash(), true));
 
 // 화면과 요소
 let overlayKey = "";
@@ -1313,10 +1353,100 @@ $("loop-form").addEventListener("keydown", (e) => {
 });
 $("new-loop").onclick = () => openLoopForm(null);
 
+// 화면 지도
+const M = { data: null, key: "", app: "", wasRunning: false };
+async function openMap() {
+  if (S.state && S.state.device) {
+    try {
+      const { apps } = await api("GET", "apps");
+      const pick = $("map-app"), old = pick.value;
+      pick.replaceChildren(h("option", { value: "" }, apps.length ? "앱을 고르세요" : "설치된 앱 없음"),
+        ...apps.map((a) => h("option", { value: a.bundle }, `${a.name} (${a.bundle})`)));
+      pick.value = apps.some((a) => a.bundle === old) ? old : "";
+    } catch (e) { /* 기기가 없으면 목록을 비워 둔다 */ }
+  }
+  await refreshMap(true);
+}
+async function refreshMap(force) {
+  let data;
+  try { data = await api("GET", "maps"); } catch (e) { return; }
+  M.data = data;
+  const job = data.exploring, running = !!(job && job.running);
+  $("map-progress").hidden = !running;
+  if (running) $("map-progress-text").textContent = `${job.app} 탐색 중 · 화면 ${job.screens}개 · 누름 ${job.taps}번 · ${job.last}`;
+  $("map-go").disabled = running;
+  const error = job && !running && job.error ? `탐색이 멈췄습니다: ${job.error}` : "";
+  $("map-error").hidden = !error; $("map-error").textContent = error;
+  if (M.wasRunning && !running && !error) toast("탐색을 마쳤습니다");
+  M.wasRunning = running;
+  const pick = $("map-app");
+  if (!pick.value && data.maps.length && !M.app) { M.app = data.maps[0].app; if ([...pick.options].some((o) => o.value === M.app)) pick.value = M.app; }
+  const doc = data.maps.find((m) => m.app === (pick.value || M.app));
+  const key = doc ? `${doc.app}|${doc.ended}` : "none|" + (pick.value || "");
+  if (!force && key === M.key) return;
+  M.key = key;
+  renderMap(doc);
+}
+function renderMap(doc) {
+  if (!doc) {
+    $("map-summary").replaceChildren(h("p", { class: "empty-steps" },
+      $("map-app").value ? "이 앱의 지도가 아직 없습니다. ‘탐색 시작’을 누르면 만듭니다." : "앱을 고르고 ‘탐색 시작’을 누르세요."));
+    $("map-grid").replaceChildren();
+    return;
+  }
+  const st = doc.stats, titleOf = Object.fromEntries(doc.screens.map((s) => [s.id, s.title]));
+  const left = [["skipped", "건너뜀"], ["external", "다른 앱으로 나감"], ["unreachable", "다시 가지 못함"],
+    ["pending", "아직 안 눌러 봄"], ["omitted", "비슷해서 생략"]].filter(([k]) => st[k]).map(([k, t]) => `${t} ${st[k]}개`);
+  $("map-summary").replaceChildren(...[
+    h("p", {}, h("strong", {}, doc.app), ` · 화면 ${st.screens}개 · 누름 ${st.taps}번 · ${doc.stop_reason}`),
+    left.length > 0 && h("p", { class: "muted small" }, "누르지 않은 것: " + left.join(" · ")),
+    doc.permissions.length > 0 && h("p", { class: "muted small" }, "거절한 권한 요청: " + doc.permissions.join(", ")),
+    ...doc.notes.map((n) => h("p", { class: "note" }, n)),
+  ].filter(Boolean));
+  $("map-grid").replaceChildren(...doc.screens.map((s) => {
+    const path = s.path.length ? s.path.map((e) => e.label).join(" → ") : "앱을 실행하면 바로";
+    const name = h("input", { type: "text", value: `${s.title}까지`.replace(/[^\w가-힣 .\-]/g, " ").trim().slice(0, 40),
+      "aria-label": `${s.title} 화면까지 가는 플로우의 이름`, autocomplete: "off", spellcheck: "false" });
+    const save = h("button", { type: "button", onclick: () => busy(save, "저장하는 중…", async () => {
+      try {
+        const r = await api("POST", `maps/${enc(doc.app)}/flow`, { screen: s.id, name: name.value });
+        await refreshState();
+        toast(`‘${r.name}’ 플로우를 저장했습니다 (스텝 ${r.steps.length}개). 아직 돌려 보지는 않았습니다.`);
+      } catch (e) { fail(e); }
+    }) }, "여기까지 가는 플로우 저장");
+    const src = `/api/maps/${enc(doc.app)}/${enc(s.shot || "")}?t=${doc.ended}`;
+    return h("article", { class: "panel map-card" },
+      s.shot ? h("button", { type: "button", class: "quiet", style: "padding:0", "aria-label": `${s.title} 화면 크게 보기`,
+        onclick: () => { $("shot-big").src = src; $("shot-big").alt = `${s.title} 화면`; $("shot-dialog").showModal(); } },
+        h("img", { src, alt: "", loading: "lazy" })) : h("div", {}),
+      h("div", {},
+        h("h3", {}, `${s.id} ${s.title}`),
+        h("p", { class: "muted small" }, path),
+        h("ul", {}, s.actions.map((a) => {
+          const more = a.omitted ? ` 외 비슷한 ${a.omitted}개` : "";
+          const goes = !["skipped", "unreachable", "external", "same", "pending"].includes(a.result);
+          const what = goes ? `→ ${a.result} ${titleOf[a.result] || ""}${a.assumed ? " (추정)" : ""}`
+            : a.result === "same" ? "같은 화면으로 보임" : a.result === "pending" ? "아직 눌러 보지 않음" : a.reason;
+          return h("li", { class: goes ? "" : "off" }, `${a.label}${more}: ${what}`);
+        })),
+        h("div", { class: "save" }, name, save)));
+  }));
+}
+$("map-app").addEventListener("change", () => { M.app = $("map-app").value; refreshMap(true); });
+$("map-go").onclick = async () => {
+  const app = $("map-app").value;
+  if (!app) { toast("탐색할 앱을 고르세요", true); $("map-app").focus(); return; }
+  const warning = (M.data && M.data.warning) || "탐색은 앱의 버튼을 실제로 누릅니다.";
+  if (!await confirmDialog(`${app}을(를) 탐색할까요?`, warning, "버튼을 눌러 보며 탐색")) return;
+  try { await api("POST", "explore", { app, confirmed: true }); M.app = app; await refreshState(); await refreshMap(true); }
+  catch (e) { fail(e); }
+};
+$("map-stop").onclick = async () => { try { await api("POST", "explore/stop"); await refreshMap(true); } catch (e) { fail(e); } };
+
 // 시작
 window.addEventListener("beforeunload", (e) => { if (S.flow.dirty && S.flow.steps.length) e.preventDefault(); });
 (async () => {
-  if (location.hash === "#loops") show("loops", true);
+  if (viewOfHash() !== "build") show(viewOfHash(), true);
   await refreshState(); renderFlow(); await loadApps(); await refreshScreen();
   setInterval(async () => {
     if (document.hidden) return;
@@ -1324,6 +1454,7 @@ window.addEventListener("beforeunload", (e) => { if (S.flow.dirty && S.flow.step
     if (S.view === "loops") for (const loop of S.state.loops) {
       if (S.openLogs[loop.name] && loop.run && ACTIVE.includes(loop.run.status)) { await loadLog(loop, loop.run); renderLoops(); }
     }
+    if (S.view === "map") refreshMap();
     if (S.view === "build" && !S.acting && !S.testRun && $("popover").hidden) refreshScreen();
   }, 1500);
 })();

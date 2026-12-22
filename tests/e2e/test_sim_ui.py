@@ -504,5 +504,65 @@ def test_U19_루프를_예약하면_그_시각에_화면을_띄운_서버가_시
     shot(page, "u19-scheduled-done")
 
 
-def test_U20_진행_중에_자바스크립트_오류가_없었다(page):
+def test_U21_화면_지도에서_탐색하고_플로우를_만들어_돌린다(page, workdir, backend, udid):
+    import subprocess
+
+    from simhelp import ROUTE_APP, ROUTE_BUNDLE
+
+    if not ROUTE_APP.exists():
+        pytest.skip("경로 데모 앱이 없습니다. ./demo/build.sh를 먼저 실행하세요")
+    subprocess.run(["xcrun", "simctl", "uninstall", udid, ROUTE_BUNDLE], capture_output=True)
+    subprocess.run(["xcrun", "simctl", "install", udid, str(ROUTE_APP)], check=True, capture_output=True)
+    page.click("#nav-map")
+    page.wait_for_selector(f"#map-app option[value='{ROUTE_BUNDLE}']", state="attached")
+    assert "앱을 고르고" in page.locator("#map-summary").inner_text()
+    page.select_option("#map-app", ROUTE_BUNDLE)
+    page.click("#map-go")
+    dialog = page.locator("#confirm-dialog")
+    assert "실제로 누릅니다" in dialog.inner_text() and "허용 안 함" in dialog.inner_text()
+    shot(page, "u21-explore-confirm")
+    page.click("#confirm-cancel")
+    page.wait_for_timeout(500)
+    assert page.locator("#map-progress").is_hidden(), "취소하면 시작하지 않는다"
+
+    page.click("#map-go")
+    page.click("#confirm-ok")
+    page.wait_for_selector("#map-progress:not([hidden])")
+    page.wait_for_function("document.querySelector('#map-progress-text').textContent.includes('화면 3개')", timeout=60000)
+    assert "화면 탐색" in page.locator("#banner-text").inner_text(), "탐색 중에는 기기가 쓰이는 중이라고 알린다"
+    shot(page, "u21-exploring")
+    page.wait_for_selector("#map-progress", state="hidden", timeout=420000)
+    page.wait_for_selector(".map-card")
+    cards = page.locator(".map-card")
+    assert cards.count() >= 15
+    summary = page.locator("#map-summary").inner_text()
+    assert "눌러 보기로 한 것은 모두 눌러 봤습니다" in summary and "건너뜀" in summary
+    home = page.locator(".map-card:has(h3:text-is('S1 홈'))")
+    assert "전체 삭제: 위험할 수 있는 이름입니다" in home.inner_text()
+    assert page.locator(".map-card img").first.evaluate("img => img.complete && img.naturalWidth > 0")
+    assert "undefined" not in page.locator("#toast").inner_text()
+    assert page.locator("#map-summary").inner_text().strip().splitlines()[-1].startswith("누르지 않은 것"), "요약 아래에 남는 글자가 없다"
+    shot(page, "u21-map")
+
+    card = page.locator(".map-card:has(h3:has-text('결과 화면'))")
+    card.locator("input").fill("지도-결과")
+    card.get_by_role("button", name="여기까지 가는 플로우 저장").click()
+    page.wait_for_function("document.querySelector('#toast').textContent.includes('지도-결과')")
+    assert (workdir / "flows" / "지도-결과.yaml").exists()
+    card.get_by_role("button", name="여기까지 가는 플로우 저장").click()
+    page.wait_for_function("document.querySelector('#toast').textContent.includes('이미 있습니다')")
+    page.locator("#toast button").click()
+
+    r = subprocess.run([sys.executable, "-m", "simap", "--dir", str(workdir), "run", "지도-결과"],
+                       capture_output=True, text=True, timeout=120)
+    assert r.returncode == 0, r.stdout + r.stderr
+    assert label_of(backend, udid, "result-text") is not None
+    backend.launch(udid, ROUTE_BUNDLE)
+    time.sleep(2)
+    assert label_of(backend, udid, "danger-count") == "위험 동작 횟수: 0"
+    subprocess.run(["xcrun", "simctl", "terminate", udid, "com.apple.mobilesafari"], capture_output=True)
+    page.click("#nav-build")
+
+
+def test_U22_진행_중에_자바스크립트_오류가_없었다(page):
     assert page.errors == []

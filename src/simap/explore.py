@@ -55,6 +55,10 @@ WARNING = (
 )
 
 
+def _sleep(seconds: float) -> None:
+    time.sleep(seconds)
+
+
 @dataclass
 class Options:
     max_screens: int = 30
@@ -247,7 +251,7 @@ class Node:
 class Explorer:
     def __init__(self, backend, udid: str, app: str, out_dir: Path, *, options: Options | None = None,
                  on_event: Callable[[dict], None] | None = None, stop: Callable[[], bool] | None = None,
-                 clock: Callable[[], float] = time.monotonic, sleep: Callable[[float], None] = time.sleep):
+                 clock: Callable[[], float] = time.monotonic, sleep: Callable[[float], None] | None = None):
         self.backend, self.udid, self.app = backend, udid, app
         self.final = Path(out_dir)
         # 끝까지 간 뒤에 바꿔 놓는다. 도중에 실패해도 이전 지도가 남는다
@@ -255,7 +259,7 @@ class Explorer:
         self.opts = options or Options()
         self.on_event = on_event or (lambda e: None)
         self.stop = stop or (lambda: False)
-        self.clock, self.sleep = clock, sleep
+        self.clock, self.sleep = clock, sleep or _sleep
         self.nodes: dict[str, Node] = {}
         self.by_fp: dict[str, str] = {}
         self.actions_done = 0
