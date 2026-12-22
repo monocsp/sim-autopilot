@@ -1,0 +1,333 @@
+"""화면 탐색: 가짜 앱(화면과 이동 규칙을 표로 적은 것)으로 탐색기의 규칙을 확인한다."""
+
+import json
+
+import pytest
+
+from simap import explore
+from simap.errors import SimapError
+from simap.loops import Workspace
+from simap.selectors import Element
+
+from fakes import UDID, FakeBackend
+
+
+def el(label=None, *, id=None, type="Button", y=0.0, enabled=True, x=0.0, w=300.0, h=40.0):
+    return Element(type=type, id=id, label=label, value=None, x=x, y=y, w=w, h=h, enabled=enabled)
+
+
+def page(title, *items):
+    """제목 하나와 요소들. 요소는 위에서부터 50씩 띄워 놓는다."""
+    out = [el(title, type="Heading", y=0)]
+    for i, item in enumerate(items, 1):
+        out.append(Element(**{**item.__dict__, "y": 50.0 * i}))
+    return out
+
+
+class FakeApp(FakeBackend):
+    """screens: 이름 → 요소 목록, moves: (화면, 요소 id나 라벨) → 다음 화면."""
+
+    def __init__(self, screens, moves, start="home"):
+        super().__init__(w=400, h=800)
+        self.pages, self.moves, self.start = screens, moves, start
+        self.at = start
+        self.app_name = "Fake"
+        self.pressed: list[str] = []
+        self.elements = list(screens[start])
+
+    def launch(self, udid, bundle):
+        super().launch(udid, bundle)
+        self._go(self.start)
+
+    def _go(self, name):
+        self.at = name
+        self.app_name = "Other" if name == "elsewhere" else "Fake"
+        self.elements = list(self.pages[name])
+
+    def on_tap(self, element, x, y):
+        if element is None:
+            return
+        key = element.id or element.label
+        self.pressed.append(key)
+        dest = self.moves.get((self.at, key))
+        if dest:
+            self._go(dest)
+
+
+def explorer(app, tmp_path, **opts):
+    return explore.Explorer(app, UDID, "dev.fake.app", tmp_path / "map", options=explore.Options(**opts),
+                            sleep=lambda s: None)
+
+
+def simple_app():
+    screens = {
+        "home": page("홈", el("프로필", id="go-profile"), el("전체 삭제", id="wipe"), el("알림 받기", type="CheckBox"),
+                     el("이름", type="TextField"), el("준비 중", id="soon", enabled=False),
+                     el("자세히"), el("자세히")),
+        "profile": page("프로필", el("Back", id="BackButton"), el("편집", id="go-edit")),
+        "edit": page("편집", el("Back", id="BackButton")),
+    }
+    moves = {("home", "go-profile"): "profile", ("profile", "BackButton"): "home",
+             ("profile", "go-edit"): "edit", ("edit", "BackButton"): "profile"}
+    return FakeApp(screens, moves)
+
+
+def by_title(doc):
+    return {s["title"]: s for s in doc["screens"]}
+
+
+def results(screen):
+    return {a["label"]: a["result"] for a in screen["actions"]}
+
+
+def test_finds_every_screen_and_records_where_each_tap_goes(tmp_path):
+    doc = explorer(simple_app(), tmp_path).run()
+    screens = by_title(doc)
+    assert set(screens) == {"홈", "프로필", "편집"}
+    assert results(screens["홈"])["프로필"] == screens["프로필"]["id"]
+    assert results(screens["프로필"])["뒤로"] == screens["홈"]["id"]
+    assert [e["label"] for e in screens["편집"]["path"]] == ["프로필", "편집"]
+    assert doc["stats"]["pending"] == 0 and doc["partial"] is False
+
+
+def test_never_presses_dangerous_switch_field_disabled_or_ambiguous(tmp_path):
+    app = simple_app()
+    doc = explorer(app, tmp_path).run()
+    assert not {"wipe", "알림 받기", "이름", "soon", "자세히"} & set(app.pressed)
+    reasons = {a["label"]: a.get("reason", "") for a in by_title(doc)["홈"]["actions"]}
+    assert "위험" in reasons["전체 삭제"] and "스위치" in reasons["알림 받기"]
+    assert "입력칸" in reasons["이름"] and "꺼져" in reasons["준비 중"] and "여럿" in reasons["자세히"]
+
+
+@pytest.mark.parametrize("label", ["Delete account", "결제하기", "로그아웃", "Sign Out", "메시지 보내기"])
+def test_deny_list_matches_inside_labels_in_both_languages(label):
+    assert explore.unsafe_reason(el(label), explore.DENY)
+
+
+def test_deny_list_also_reads_the_identifier():
+    assert explore.unsafe_reason(el("확인", id="confirm-delete"), explore.DENY)
+    assert explore.unsafe_reason(el("확인", id="confirm"), explore.DENY) is None
+
+
+def test_rows_that_differ_only_by_number_are_sampled_once(tmp_path):
+    rows = [el(f"항목 {n}", id=f"item-{n}") for n in range(1, 9)]
+    screens = {"home": page("목록", *rows), "detail": page("상세", el("Back", id="BackButton"))}
+    moves = {("home", f"item-{n}"): "detail" for n in range(1, 9)} | {("detail", "BackButton"): "home"}
+    app = FakeApp(screens, moves)
+    doc = explorer(app, tmp_path).run()
+    assert [k for k in app.pressed if k.startswith("item-")] == ["item-1"]
+    assert by_title(doc)["목록"]["actions"][0]["omitted"] == 7 and doc["stats"]["omitted"] == 7
+
+
+def test_screens_that_differ_only_by_number_are_the_same_screen():
+    a = FakeBackend(page("항목 1 상세", el("공유", id="share")), w=400, h=800).screen(UDID)
+    b = FakeBackend(page("항목 27 상세", el("공유", id="share")), w=400, h=800).screen(UDID)
+    c = FakeBackend(page("항목 1 상세", el("공유", id="share"), el("편집", id="edit")), w=400, h=800).screen(UDID)
+    assert explore.fingerprint(a)[0] == explore.fingerprint(b)[0] != explore.fingerprint(c)[0]
+
+
+def test_body_text_changes_do_not_make_a_new_screen():
+    a = FakeBackend(page("홈", el("횟수: 1", type="StaticText")), w=400, h=800).screen(UDID)
+    b = FakeBackend(page("홈", el("전혀 다른 글", type="StaticText")), w=400, h=800).screen(UDID)
+    assert explore.fingerprint(a)[0] == explore.fingerprint(b)[0]
+
+
+def test_leaving_the_app_is_recorded_and_exploration_continues(tmp_path):
+    screens = {"home": page("홈", el("웹사이트", id="site", type="Link"), el("정보", id="go-about")),
+               "elsewhere": page("Safari", el("결제", id="pay")),
+               "about": page("정보", el("Back", id="BackButton"))}
+    moves = {("home", "site"): "elsewhere", ("home", "go-about"): "about", ("about", "BackButton"): "home"}
+    app = FakeApp(screens, moves)
+    doc = explorer(app, tmp_path).run()
+    assert set(by_title(doc)) == {"홈", "정보"}
+    link = by_title(doc)["홈"]["actions"][0]
+    assert link["result"] == "external" and "Other" in link["reason"]
+    assert "pay" not in app.pressed
+
+
+def test_tap_is_rechecked_right_before_pressing(tmp_path):
+    """같은 id의 버튼이 위험한 이름으로 바뀌어 있으면 경로를 다시 밟다가도 누르지 않는다."""
+    app = simple_app()
+    ex = explorer(app, tmp_path)
+    ex._last_screen = app.screen(UDID)
+    assert ex._tap({"id": "go-profile"}) is None
+    app._go("home")
+    app.elements = page("홈", el("계정 삭제", id="go-profile"))
+    ex._last_screen = app.screen(UDID)
+    before = len(app.taps())
+    assert "위험" in ex._tap({"id": "go-profile"})
+    assert len(app.taps()) == before
+
+
+def test_alert_hides_everything_behind_it():
+    back = page("홈", el("전체 보기", id="all"))
+    sheet = [el("정말요?", type="Sheet", x=50, y=300, w=300, h=200), el("확인", x=60, y=440, w=280, h=40)]
+    late = [el("뒤에 있는 버튼", id="behind", x=0, y=700)]
+    screen = FakeBackend(back + sheet + late, w=400, h=800).screen(UDID)
+    active = explore.active_elements(screen)
+    assert [e.label for e in active] == ["정말요?", "확인"]
+
+
+def test_sheet_without_alert_role_is_found_by_comparing_with_the_screen_before():
+    base = FakeBackend(page("홈", *[el(f"버튼{c}", id=c) for c in "abcd"]), w=400, h=800).screen(UDID)
+    over = FakeBackend(list(base.elements) + [el("닫기", id="close", y=400)], w=400, h=800).screen(UDID)
+    assert [e.id for e in explore.active_elements(over, base)] == ["close"]
+    assert len(explore.active_elements(over)) == len(over.elements)
+
+
+def test_depth_limit_marks_the_rest_as_skipped(tmp_path):
+    doc = explorer(simple_app(), tmp_path, max_depth=1).run()
+    assert set(by_title(doc)) == {"홈", "프로필"}
+    edit = next(a for a in by_title(doc)["프로필"]["actions"] if a["label"] == "편집")
+    assert edit["result"] == "skipped" and "깊이" in edit["reason"]
+
+
+def test_shorter_path_found_later_reopens_a_screen_cut_by_the_depth_limit(tmp_path):
+    screens = {"home": page("홈", el("긴 길", id="long"), el("지름길", id="short")),
+               "mid": page("중간", el("다음", id="next")),
+               "deep": page("깊은 곳", el("더 안쪽", id="inner")),
+               "inner": page("안쪽")}
+    moves = {("home", "long"): "mid", ("mid", "next"): "deep", ("home", "short"): "deep", ("deep", "inner"): "inner"}
+    doc = explorer(FakeApp(screens, moves), tmp_path, max_depth=2).run()
+    deep = by_title(doc)["깊은 곳"]
+    assert deep["depth"] == 1 and [e["label"] for e in deep["path"]] == ["지름길"]
+    assert "안쪽" in by_title(doc)
+
+
+def test_screen_and_action_limits_stop_with_a_reason(tmp_path):
+    doc = explorer(simple_app(), tmp_path, max_screens=2).run()
+    assert doc["stats"]["screens"] == 2
+    doc = explorer(simple_app(), tmp_path, max_actions=1).run()
+    assert doc["stats"]["taps"] == 1 and "한도" in doc["stop_reason"] and doc["stats"]["pending"] > 0
+
+
+def test_time_limit(tmp_path):
+    now = [0.0]
+
+    def clock():
+        now[0] += 20
+        return now[0]
+
+    ex = explore.Explorer(simple_app(), UDID, "dev.fake.app", tmp_path / "map", clock=clock, sleep=lambda s: None,
+                          options=explore.Options(max_minutes=1))
+    assert "1분 한도" in ex.run()["stop_reason"]
+
+
+def test_stop_request_keeps_what_was_found(tmp_path):
+    app = simple_app()
+    doc = explore.Explorer(app, UDID, "dev.fake.app", tmp_path / "map", sleep=lambda s: None,
+                           stop=lambda: len(app.pressed) >= 1).run()
+    assert "중단" in doc["stop_reason"] and doc["stats"]["screens"] >= 1
+    assert json.loads((tmp_path / "map" / "map.json").read_text())["stop_reason"] == doc["stop_reason"]
+
+
+def permission_prompt():
+    return [el("“Fake”이(가) 위치를 사용하도록 허용하겠습니까?", id="kTCCServiceLocation", type="Sheet", y=300, h=200),
+            el("허용", y=320), el("허용 안 함", y=380)]
+
+
+def test_system_permission_prompt_is_denied_and_recorded(tmp_path):
+    app = simple_app()
+    app.pages["ask"] = app.pages["profile"] + permission_prompt()
+    app.moves[("home", "go-profile")] = "ask"
+    app.moves[("ask", "허용 안 함")] = "profile"
+    doc = explorer(app, tmp_path).run()
+    assert "허용" not in app.pressed and "허용 안 함" in app.pressed
+    assert doc["permissions"] and "위치" in doc["permissions"][0]
+    assert "프로필" in by_title(doc)
+
+
+def test_permission_prompt_that_keeps_coming_back_stops_the_run(tmp_path):
+    app = simple_app()
+    app.pages["ask"] = app.pages["profile"] + permission_prompt()
+    app.moves[("home", "go-profile")] = "ask"
+    doc = explorer(app, tmp_path).run()
+    assert "권한" in doc["stop_reason"]
+    assert app.pressed.count("허용 안 함") == 3
+
+
+def test_app_alert_with_dont_allow_label_is_not_treated_as_a_system_prompt():
+    mine = [el("계속할까요?", type="Sheet", y=300, h=200), el("허용 안 함", y=380)]
+    assert explore.system_prompt(FakeBackend(mine, w=400, h=800).screen(UDID)) is None
+
+
+def test_path_that_changes_on_replay_is_reported_not_retried_forever(tmp_path):
+    """두 번째부터는 다른 화면으로 가는 버튼: 그 뒤 화면의 남은 버튼은 '다시 가지 못함'으로 남긴다."""
+    screens = {"home": page("홈", el("열기", id="open")),
+               "a": page("가", el("하나", id="one"), el("둘", id="two")),
+               "b": page("나"), "one": page("하나 화면"), "two": page("둘 화면")}
+    app = FakeApp(screens, {("a", "one"): "one", ("a", "two"): "two"})
+    visits = []
+
+    def on_tap(element, x, y):
+        if app.at == "home" and element and element.id == "open":
+            visits.append(1)
+            app._go("a" if len(visits) == 1 else "b")
+        else:
+            FakeApp.on_tap(app, element, x, y)
+
+    app.on_tap = on_tap
+    doc = explorer(app, tmp_path).run()
+    assert doc["stats"]["unreachable"] == 1 and doc["stats"]["pending"] == 0
+    assert any("달라졌습니다" in n for n in doc["notes"])
+
+
+def test_failed_launch_keeps_the_previous_map(tmp_path):
+    explorer(simple_app(), tmp_path).run()
+    before = (tmp_path / "map" / "map.json").read_text()
+    app = simple_app()
+    app.fail_next["launch"] = "앱이 없습니다"
+    with pytest.raises(SimapError):
+        explorer(app, tmp_path).run()
+    assert (tmp_path / "map" / "map.json").read_text() == before
+    assert (tmp_path / "map" / "S1.png").exists()
+
+
+def test_tabs_are_assumed_after_going_to_the_same_place_twice(tmp_path):
+    tabs = [el("홈", id="tab-home", type="RadioButton", y=700), el("설정", id="tab-set", type="RadioButton", y=750)]
+    screens = {"home": page("홈", el("가", id="a"), el("나", id="b")) + tabs,
+               "a": page("가 화면") + tabs, "b": page("나 화면") + tabs, "set": page("설정") + tabs}
+    moves = {("home", "a"): "a", ("home", "b"): "b"}
+    for name in screens:
+        moves[(name, "tab-home")] = "home"
+        moves[(name, "tab-set")] = "set"
+    app = FakeApp(screens, moves)
+    doc = explorer(app, tmp_path).run()
+    assumed = [a for s in doc["screens"] for a in s["actions"] if a.get("assumed")]
+    assert assumed and app.pressed.count("tab-set") == 2
+    assert all(a["result"] == by_title(doc)["설정"]["id"] for a in assumed if a["label"] == "설정")
+
+
+# 지도에서 플로우 만들기 -------------------------------------------------
+
+def test_flow_to_a_screen_taps_the_path_and_waits_for_each_arrival(tmp_path):
+    doc = explorer(simple_app(), tmp_path).run()
+    flow = explore.flow_to(doc, by_title(doc)["편집"], "편집까지")
+    assert flow.app == "dev.fake.app"
+    assert [(s["do"], s.get("target")) for s in flow.steps] == [
+        ("launch", None),
+        ("wait_visible", {"label": "홈", "type": "Heading"}),
+        ("tap", {"id": "go-profile"}),
+        ("wait_visible", {"label": "프로필", "type": "Heading"}),
+        ("tap", {"id": "go-edit"}),
+        ("wait_visible", {"label": "편집", "type": "Heading"}),
+    ]
+    assert "go-profile" in flow.to_yaml()
+
+
+def test_find_screen_by_number_or_title(tmp_path):
+    doc = explorer(simple_app(), tmp_path).run()
+    assert explore.find_screen(doc, "s2")["title"] == explore.find_screen(doc, "프로필")["title"] == "프로필"
+    with pytest.raises(SimapError, match="S1 홈"):
+        explore.find_screen(doc, "없는 화면")
+
+
+def test_maps_are_kept_per_app_and_listed(tmp_path):
+    ws = Workspace(tmp_path)
+    explore.Explorer(simple_app(), UDID, "dev.fake.app", explore.map_dir(ws, "dev.fake.app"), sleep=lambda s: None).run()
+    assert [m["app"] for m in explore.list_maps(ws)] == ["dev.fake.app"]
+    assert explore.load_map(ws)["app"] == explore.load_map(ws, "dev.fake.app")["app"]
+    with pytest.raises(SimapError, match="simap explore"):
+        explore.load_map(ws, "dev.other")
+    with pytest.raises(SimapError):
+        explore.map_dir(ws, "../밖")

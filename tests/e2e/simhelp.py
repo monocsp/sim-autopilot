@@ -11,6 +11,8 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[2]
 DEMO_APP = ROOT / "demo" / "build" / "SimapDemo.app"
 BUNDLE = "dev.simap.demo"
+ROUTE_APP = ROOT / "demo" / "build" / "SimapRoutes.app"
+ROUTE_BUNDLE = "dev.simap.routes"
 SHOTS = Path(os.environ.get("SIMAP_E2E_SHOTS") or ROOT / "docs" / "report" / "img")
 
 

@@ -38,6 +38,7 @@ class Screen:
     w: float
     h: float
     elements: tuple[Element, ...]
+    app: str | None = None  # 앞에 떠 있는 앱의 이름. 모르면 None
 
 
 def normalize(sel) -> dict:

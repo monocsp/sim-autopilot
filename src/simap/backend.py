@@ -82,16 +82,18 @@ def _run(cmd: list[str], *, timeout: float = 60, stdin: str | None = None) -> st
 def parse_tree(data: list) -> Screen:
     """AXe describe-ui 결과를 평평한 요소 목록으로 바꾼다."""
     width = height = 0.0
+    app = None
     elements: list[Element] = []
     seen = set()
 
     def walk(node: dict):
-        nonlocal width, height
+        nonlocal width, height, app
         frame = node.get("frame") or {}
         kind = node.get("type") or "Other"
         if kind == "Application":
             width = max(width, float(frame.get("width", 0)))
             height = max(height, float(frame.get("height", 0)))
+            app = app or node.get("AXLabel") or None
         elif node.get("AXUniqueId") or node.get("AXLabel") or node.get("AXValue") not in (None, ""):
             el = Element(
                 type=kind,
@@ -112,7 +114,7 @@ def parse_tree(data: list) -> Screen:
 
     for root in data if isinstance(data, list) else [data]:
         walk(root)
-    return Screen(w=width, h=height, elements=tuple(elements))
+    return Screen(w=width, h=height, elements=tuple(elements), app=app)
 
 
 class AxeBackend:
