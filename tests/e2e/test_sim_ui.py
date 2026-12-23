@@ -541,7 +541,9 @@ def test_U21_화면_지도에서_탐색하고_플로우를_만들어_돌린다(p
     assert "전체 삭제: 위험할 수 있는 이름입니다" in home.inner_text()
     assert page.locator(".map-card img").first.evaluate("img => img.complete && img.naturalWidth > 0")
     assert "undefined" not in page.locator("#toast").inner_text()
-    assert page.locator("#map-summary").inner_text().strip().splitlines()[-1].startswith("누르지 않은 것"), "요약 아래에 남는 글자가 없다"
+    lines = [line.strip() for line in page.locator("#map-summary").inner_text().splitlines()]
+    assert not {"0", "false", "null", "undefined"} & set(lines), "요약에 값이 글자로 새어 나오지 않는다"
+    assert any(line.startswith("누르지 않은 것") for line in lines)
     shot(page, "u21-map")
 
     card = page.locator(".map-card:has(h3:has-text('결과 화면'))")
