@@ -130,6 +130,65 @@ ol.steps .text:hover { text-decoration: underline; }
 .result.info { background: var(--accent-soft); color: var(--accent); }
 .footer { margin-top: 16px; padding-top: 14px; border-top: 1px solid var(--line); }
 
+/* 블록: 스텝을 위에서 아래로 이어 붙인 흐름. 색 띠와 함께 종류를 글자로도 적는다 */
+.viewpick { display: inline-flex; width: auto; margin-left: 8px; vertical-align: middle; }
+.viewpick label { padding: 3px 12px; font-size: 13px; white-space: nowrap; flex: none; }
+ol.blocks { list-style: none; margin: 0; padding: 0; }
+ol.blocks > li { position: relative; margin-top: 16px; }
+ol.blocks > li:first-child { margin-top: 0; }
+ol.blocks > li + li::before { content: ""; position: absolute; left: 21px; top: -16px; height: 16px; border-left: 2px solid var(--field); }
+ol.blocks > li + li::after { content: ""; position: absolute; left: 17px; top: -6px; border: 5px solid transparent; border-top-color: var(--field); }
+.block { --k: var(--muted); display: flex; gap: 8px; align-items: center; border: 1px solid var(--line);
+  border-left: 6px solid var(--k); border-radius: 8px; padding: 5px 6px 5px 8px; background: var(--panel); }
+.block.k-act { --k: var(--accent); } .block.k-move { --k: #7a4fc4; } .block.k-wait { --k: var(--warn); }
+.block.k-app { --k: var(--ok); } .block.k-rec { --k: var(--muted); }
+.block.cap { border-left-width: 1px; border-radius: 18px; padding: 4px 14px; display: inline-flex; color: var(--muted); font-size: 13px; }
+.block .grip { cursor: grab; color: var(--muted); user-select: none; padding: 0 2px; }
+.block .chip { font-size: 12px; font-weight: 600; color: var(--k); white-space: nowrap; min-width: 44px; }
+.block .body { flex: 1; min-width: 0; }
+.block .body button.text { border-color: transparent; background: transparent; padding: 2px 0; min-height: 0; text-align: left; word-break: break-all; }
+.block .body button.text:hover { text-decoration: underline; }
+.block .sub { font-size: 12px; color: var(--muted); }
+.block .branch { font-size: 12px; color: var(--warn); }
+li.broken .block { border-color: var(--bad) var(--bad) var(--bad) var(--k); background: var(--bad-soft); }
+li.broken .sub { color: var(--bad); }
+li.ok .block { border-color: var(--ok) var(--ok) var(--ok) var(--k); }
+li.fail .block { border-color: var(--bad) var(--bad) var(--bad) var(--k); background: var(--bad-soft); }
+li.running .block { background: var(--accent-soft); }
+li.dragging { opacity: .4; }
+li.over-before .block { box-shadow: 0 -3px 0 var(--accent); }
+li.over-after .block { box-shadow: 0 3px 0 var(--accent); }
+
+.route { display: grid; grid-template-columns: minmax(200px, 250px) minmax(220px, 1fr) minmax(300px, 1.3fr); gap: 16px;
+  align-items: start; margin-top: 16px; }
+@media (max-width: 980px) { .route { grid-template-columns: 1fr; } .route > div:first-child { max-width: 260px; } }
+#route-spots { position: absolute; inset: 0; }
+.spot { position: absolute; min-height: 0; padding: 0; border: 2px solid var(--accent); background: rgba(10, 95, 180, .10); border-radius: 6px; }
+.spot:hover:not(:disabled), .spot.hover { background: rgba(255, 176, 0, .35); border-color: #ffb000; }
+.spot:disabled { border: 2px dashed #8a8a8a; background: rgba(120, 120, 120, .28); cursor: not-allowed; }
+.shot-tabs { margin-top: 8px; }
+.shot-tabs button[aria-pressed=true] { background: var(--accent-soft); color: var(--accent); font-weight: 600; }
+ul.picks { list-style: none; margin: 0; padding: 0; display: grid; gap: 6px; }
+ul.picks button { width: 100%; text-align: left; display: flex; gap: 8px; justify-content: space-between; align-items: baseline; }
+ul.picks button.hover { border-color: #ffb000; }
+ul.picks .to { font-size: 12px; color: var(--muted); white-space: nowrap; }
+ul.picks li.off { font-size: 13px; color: var(--muted); padding: 2px 4px; }
+#map-diagram { overflow: auto; border: 1px solid var(--line); border-radius: 6px; background: var(--bg); max-height: 460px; }
+#map-diagram svg { display: block; }
+.dg-node rect { fill: var(--panel); stroke: var(--field); stroke-width: 1; }
+.dg-node.overlay rect { stroke-dasharray: 5 3; }
+.dg-node.on rect { stroke: var(--accent); stroke-width: 2; }
+.dg-node.here rect { fill: var(--accent-soft); stroke: var(--accent); stroke-width: 3; }
+.dg-node { cursor: pointer; } .dg-node:focus-visible rect { stroke: #ffb000; stroke-width: 3; } .dg-node:focus { outline: none; }
+.dg-node text { fill: var(--text); font-size: 13px; } .dg-node text.sub { fill: var(--muted); font-size: 11px; }
+.dg-node text.order { fill: var(--accent); font-size: 11px; font-weight: 700; }
+.dg-edge { fill: none; stroke: var(--field); stroke-width: 1.5; }
+.dg-edge.extra { stroke-dasharray: 4 4; stroke-width: 1; opacity: .7; }
+.dg-edge.on { stroke: var(--accent); stroke-width: 3; opacity: 1; }
+.dg-label { font-size: 11px; fill: var(--muted); paint-order: stroke; stroke: var(--bg); stroke-width: 4px; }
+.dg-label.on { fill: var(--accent); font-weight: 700; }
+.legend { display: flex; gap: 4px 16px; flex-wrap: wrap; font-size: 12px; color: var(--muted); margin-top: 8px; }
+
 .loops-head { display: flex; align-items: center; justify-content: space-between; margin-bottom: 16px; gap: 12px; flex-wrap: wrap; }
 .loops-head h2 { font-size: 17px; }
 #confirm-body { white-space: pre-line; }
@@ -251,14 +310,20 @@ details .body { display: grid; gap: 12px; margin-top: 10px; }
         </div>
       </div>
 
-      <h2>스텝 <span class="muted small" id="step-count"></span></h2>
+      <h2>스텝 <span class="muted small" id="step-count"></span>
+        <span class="seg viewpick" role="radiogroup" aria-label="스텝을 보는 방식">
+          <label><input type="radio" name="fview" value="list" checked>목록</label>
+          <label><input type="radio" name="fview" value="blocks">블록</label>
+        </span></h2>
       <ol class="steps" id="steps"></ol>
+      <div id="flow-blocks" hidden></div>
       <div class="empty-steps" id="steps-empty">
         아직 스텝이 없습니다. 왼쪽 화면에서 요소를 누르면 여기에 순서대로 쌓입니다.
       </div>
       <div class="row" style="margin-top:10px">
         <button class="quiet" id="add-sleep">+ 1초 쉬기</button>
         <button class="quiet" id="add-shot">+ 스크린샷 찍기</button>
+        <button class="quiet" id="add-scroll" title="화면 아래쪽에 있는 요소가 보일 때까지 내립니다">+ 스크롤해서 찾기</button>
       </div>
       <div class="result" id="flow-result" role="status" hidden></div>
 
@@ -293,7 +358,48 @@ details .body { display: grid; gap: 12px; margin-top: 10px; }
     <div id="map-progress" role="status" hidden><span id="map-progress-text"></span><button id="map-stop">멈추기</button></div>
     <p id="map-error" class="error" hidden></p>
     <div id="map-summary"></div>
+    <div class="seg viewpick" id="map-mode" role="radiogroup" aria-label="지도를 보는 방식" style="margin:0 0 12px" hidden>
+      <label><input type="radio" name="mapmode" value="cards" checked>화면 목록</label>
+      <label><input type="radio" name="mapmode" value="route">흐름도와 순서 짜기</label>
+    </div>
     <div id="map-grid" class="map-grid"></div>
+    <div id="map-route" hidden>
+      <div class="panel">
+        <h2>흐름도 <label class="small" style="display:inline; margin-left:12px"><input type="checkbox" id="map-all-edges"> 뒤로 가기와 탭 이동도 보기</label></h2>
+        <div id="map-diagram"></div>
+        <div class="legend"><span>실선: 그 화면을 처음 찾은 길</span><span>굵은 파란 선과 번호: 지금 짠 순서</span><span>점선 테두리: 시트나 알림창</span><span>화면을 누르면 거기까지 가는 길을 순서에 담습니다</span></div>
+      </div>
+      <div class="route">
+        <div>
+          <div class="phone" id="route-phone"><img id="route-shot" alt=""><div id="route-spots"></div></div>
+          <div class="row shot-tabs" id="route-shot-tabs"></div>
+          <p class="hint small muted">파란 테두리의 버튼을 누르면 순서에 들어가고, 그 버튼이 가는 화면으로 넘어갑니다.</p>
+        </div>
+        <div class="panel">
+          <h2 id="route-here">지금 화면</h2>
+          <ul class="picks" id="route-picks"></ul>
+        </div>
+        <div class="panel">
+          <h2>내 순서 <span class="muted small" id="route-count"></span></h2>
+          <ol class="blocks" id="route-blocks"></ol>
+          <div class="row" style="margin-top:10px" role="group" aria-label="끼워 넣을 블록">
+            <button class="quiet" data-route-add="sleep">+ 1초 쉬기</button>
+            <button class="quiet" data-route-add="screenshot">+ 스크린샷</button>
+            <button class="quiet" data-route-add="up">+ 위로 스와이프</button>
+            <button class="quiet" data-route-add="down">+ 아래로 스와이프</button>
+            <span class="grow"></span>
+            <button class="quiet danger" id="route-clear">모두 지우기</button>
+          </div>
+          <div id="route-warn"></div>
+          <details id="route-preview" style="margin-top:10px"><summary>만들어질 스텝 보기</summary><ol class="small" id="route-steps"></ol></details>
+          <div class="footer row">
+            <input type="text" id="route-name" name="route-name" class="grow" autocomplete="off" maxlength="60" placeholder="플로우 이름" aria-label="저장할 플로우 이름">
+            <button class="primary" id="route-save">플로우로 저장</button>
+          </div>
+          <div class="result ok" id="route-result" role="status" hidden></div>
+        </div>
+      </div>
+    </div>
   </section>
 </main>
 
@@ -713,17 +819,84 @@ $("type-form").addEventListener("submit", async (e) => {
 });
 
 // 플로우
+// 블록 목록. 끌어서 순서를 바꾸고, 키보드로는 ↑ ↓ 버튼을 쓴다
+const KIND = { launch: ["app", "앱"], terminate: ["app", "앱"], tap: ["act", "누르기"], long_press: ["act", "누르기"], type: ["act", "입력"],
+  press: ["act", "버튼"], swipe: ["move", "스와이프"], scroll_to: ["move", "스크롤"], wait_visible: ["wait", "기다림"],
+  wait_gone: ["wait", "기다림"], expect_text: ["wait", "확인"], sleep: ["wait", "쉬기"], screenshot: ["rec", "기록"] };
+let dragFrom = null;
+function blockList(list, items, opts) {
+  const n = items.length, key = opts.key;
+  list.replaceChildren(...[
+    opts.start && h("li", {}, h("div", { class: "block cap" }, opts.start)),
+    ...items.map((it, i) => {
+      const li = h("li", { class: it.state || "", draggable: "true" },
+        h("div", { class: `block k-${it.kind}` },
+          h("span", { class: "grip", "aria-hidden": "true", title: "끌어서 순서 바꾸기" }, "⋮⋮"),
+          h("span", { class: "chip" }, it.chip),
+          h("div", { class: "body" },
+            opts.open ? h("button", { type: "button", class: "text", "data-key": `${key}-${i}-text`, title: "눌러서 이 스텝의 내용 고치기", onclick: () => opts.open(i) }, `${i + 1}. ${it.text}`)
+              : h("div", {}, `${i + 1}. ${it.text}`),
+            it.sub && h("div", { class: "sub" }, it.sub),
+            it.branch && h("div", { class: "branch" }, it.branch)),
+          h("button", { type: "button", class: "quiet", "data-key": `${key}-${i}-up`, disabled: i === 0, "aria-label": `${i + 1}번 블록 위로`, onclick: () => opts.move(i, i - 1, "up") }, "↑"),
+          h("button", { type: "button", class: "quiet", "data-key": `${key}-${i}-down`, disabled: i === n - 1, "aria-label": `${i + 1}번 블록 아래로`, onclick: () => opts.move(i, i + 1, "down") }, "↓"),
+          h("button", { type: "button", class: "quiet danger", "data-key": `${key}-${i}-del`, "aria-label": `${i + 1}번 블록 삭제`, onclick: () => opts.remove(i) }, "✕")));
+      const clear = () => li.classList.remove("over-before", "over-after");
+      li.addEventListener("dragstart", (e) => { dragFrom = { key, i }; li.classList.add("dragging"); e.dataTransfer.effectAllowed = "move"; e.dataTransfer.setData("text/plain", String(i)); });
+      li.addEventListener("dragend", () => { dragFrom = null; li.classList.remove("dragging"); });
+      li.addEventListener("dragover", (e) => {
+        if (!dragFrom || dragFrom.key !== key || dragFrom.i === i) return;
+        e.preventDefault(); clear(); li.classList.add(dragFrom.i < i ? "over-after" : "over-before");
+      });
+      li.addEventListener("dragleave", clear);
+      li.addEventListener("drop", (e) => { e.preventDefault(); clear(); if (dragFrom && dragFrom.key === key && dragFrom.i !== i) opts.move(dragFrom.i, i); });
+      return li;
+    }),
+    opts.end && h("li", {}, h("div", { class: "block cap" }, opts.end))].filter(Boolean));
+}
+function moveItem(arr, from, to) { const [x] = arr.splice(from, 1); arr.splice(to, 0, x); }
+function flowBlocks(focus) {
+  const f = S.flow;
+  const items = f.steps.map((step, i) => {
+    const [kind, chip] = KIND[step.do] || ["rec", step.do];
+    const branch = [step.optional && "↷ 안 되면 이 블록만 건너뜀", step.on_success === "done" && "⤷ 성공하면 여기서 루프 완료",
+      step.on_success === "stop" && "⤷ 성공하면 여기서 루프 중단"].filter(Boolean).join(" · ");
+    return { kind, chip, text: f.labels[i].replace(/ \((안 되면 건너뜀|성공하면 루프)[^)]*\)$/, ""), branch, state: S.stepStatus[i] || "",
+      sub: { order: "순번으로 가리켜 깨지기 쉬움", point: "좌표로 가리켜 깨지기 쉬움" }[f.tags[i]] };
+  });
+  const box = h("ol", { class: "blocks" });
+  blockList(box, items, {
+    key: "fb", start: f.steps.length ? "시작" : null, end: f.steps.length ? "끝" : null,
+    open: (i) => { document.querySelector("input[name=fview][value=list]").checked = true; S.editingStep = i; renderFlow(`step-${i}-text`); },
+    move: (from, to, dir) => {
+      for (const arr of [f.steps, f.labels, f.tags]) moveItem(arr, from, to);
+      f.dirty = true; S.stepStatus = {}; S.editingStep = null;
+      renderFlow(dir ? `fb-${to}-${(dir === "up" && to === 0) ? "down" : (dir === "down" && to === f.steps.length - 1) ? "up" : dir}` : `fb-${to}-text`);
+    },
+    remove: (i) => removeStep(i),
+  });
+  $("flow-blocks").replaceChildren(box);
+}
+const flowView = () => document.querySelector("input[name=fview]:checked").value;
+document.querySelectorAll("input[name=fview]").forEach((r) => r.addEventListener("change", () => renderFlow()));
+
 function addStep(res) {
   S.flow.steps.push(res.step); S.flow.labels.push(res.label); S.flow.tags.push(res.stability || null);
   S.flow.dirty = true; S.stepStatus = {}; S.editingStep = null;
   renderFlow();
-  $("steps").lastElementChild?.scrollIntoView({ block: "nearest" });
+  (flowView() === "blocks" ? $("flow-blocks") : $("steps")).lastElementChild?.scrollIntoView({ block: "nearest" });
 }
 async function addDry(step) {
   try { addStep(await api("POST", "act", { step, dry: true })); } catch (e) { fail(e); }
 }
 $("add-sleep").onclick = () => addDry({ do: "sleep", seconds: 1 });
 $("add-shot").onclick = () => addDry({ do: "screenshot" });
+$("add-scroll").onclick = async () => {
+  await addDry({ do: "scroll_to", target: { label: "찾을 요소" } });
+  document.querySelector("input[name=fview][value=list]").checked = true;
+  S.editingStep = S.flow.steps.length - 1; renderFlow(`step-${S.editingStep}-text`);
+  toast("‘요소’ 칸에 찾을 요소의 라벨이나 id=값을 적으세요");
+};
 $("add-launch").onclick = () => {
   if (!S.flow.app) { $("flow-app").focus(); return toast("먼저 앱을 고르세요", true); }
   perform({ do: "launch" });
@@ -735,6 +908,9 @@ function renderFlow(focus) {
   $("step-count").textContent = f.steps.length ? `${f.steps.length}개` : "";
   const tagText = { order: "순번이라 깨지기 쉬움", point: "좌표라 깨지기 쉬움" };
   const mark = { ok: ["✓", "성공"], fail: ["✗", "실패"], running: ["…", "실행 중"], skip: ["–", "건너뜀"] };
+  const blocks = flowView() === "blocks";
+  list.hidden = blocks; $("flow-blocks").hidden = !blocks;
+  if (blocks) flowBlocks();
   list.replaceChildren(...f.steps.map((step, i) => {
     const status = S.stepStatus[i], m = mark[status];
     return h("li", { class: status || "" },
@@ -792,8 +968,9 @@ function stepEditor(step, i) {
   if (step.target) {
     rows.push(pair("target", "요소", text("target", selToText(step.target), "라벨, 또는 id=값")));
     if (!step.target.point) rows.push(pair("note", "요소 이름(메모)", text("note", step.note, "화면에 보일 이름")));
-    rows.push(pair("timeout", "기다리는 시간(초)", num("timeout", step.timeout, step.optional ? "기본 2" : "기본 10")));
-    const failing = { tap: "요소가 없으면", long_press: "요소가 없으면", wait_visible: "끝내 안 보이면", wait_gone: "끝내 안 사라지면", expect_text: "글자가 다르면" }[kind];
+    if (kind === "scroll_to") rows.push(pair("max", "내리는 횟수 한도", num("max", step.max, "기본 10")));
+    else rows.push(pair("timeout", "기다리는 시간(초)", num("timeout", step.timeout, step.optional ? "기본 2" : "기본 10")));
+    const failing = { scroll_to: "끝까지 내려도 없으면", tap: "요소가 없으면", long_press: "요소가 없으면", wait_visible: "끝내 안 보이면", wait_gone: "끝내 안 사라지면", expect_text: "글자가 다르면" }[kind];
     rows.push(pair("optional", failing, pick("optional", step.optional ? "skip" : "fail",
       [["fail", "이 회차를 실패로 끝냄"], ["skip", "이 스텝만 건너뛰고 계속 (기본 2초만 기다림)"]])));
     rows.push(pair("success", "이 스텝이 성공하면", pick("success", step.on_success || "next",
@@ -822,7 +999,7 @@ function stepEditor(step, i) {
     if (step.target) {
       next.target = textToSel(val("target") || "");
       if (val("note")) next.note = val("note");
-      setNum("timeout", "timeout");
+      setNum("timeout", "timeout"); setNum("max", "max");
       if (val("optional") === "skip") next.optional = true;
       if (val("success") !== "next") next.on_success = val("success");
     }
@@ -1354,7 +1531,206 @@ $("loop-form").addEventListener("keydown", (e) => {
 $("new-loop").onclick = () => openLoopForm(null);
 
 // 화면 지도
-const M = { data: null, key: "", app: "", wasRunning: false };
+const M = { data: null, key: "", app: "", wasRunning: false, doc: null };
+// 지도에서 버튼을 골라 짜는 순서. 블록은 {screen, action}(그 화면의 몇 번째 동작)이나 {step}이다
+const R = { blocks: [], shot: null, mapKey: "", previewTimer: null, saved: null };
+const SVGNS = "http://www.w3.org/2000/svg";
+function sv(tag, attrs, ...kids) {
+  const el = document.createElementNS(SVGNS, tag);
+  for (const [k, v] of Object.entries(attrs || {})) {
+    if (v === null || v === undefined || v === false) continue;
+    if (k.startsWith("on")) el.addEventListener(k.slice(2), v); else el.setAttribute(k, v);
+  }
+  for (const kid of kids.flat()) if (kid !== null && kid !== undefined && kid !== false) el.append(kid);
+  return el;
+}
+const cut = (text, n) => (text.length > n ? text.slice(0, n - 1) + "…" : text);
+const mapMode = () => document.querySelector("input[name=mapmode]:checked").value;
+const ROUTE_STEPS = { sleep: { do: "sleep", seconds: 1 }, screenshot: { do: "screenshot" },
+  up: { do: "swipe", direction: "up" }, down: { do: "swipe", direction: "down" } };
+const ROUTE_STEP_TEXT = { sleep: ["wait", "쉬기", "1초 쉬기"], screenshot: ["rec", "기록", "스크린샷"],
+  up: ["move", "스와이프", "위로 스와이프 (화면이 아래로 내려감)"], down: ["move", "스와이프", "아래로 스와이프 (화면이 위로 올라감)"] };
+// 블록을 지도에 대 보며 따라간다. 블록마다 어느 화면에서 눌러 어디로 가는지, 순서가 끊기는지를 돌려준다
+function walkRoute(doc) {
+  const by = Object.fromEntries(doc.screens.map((s) => [s.id, s]));
+  let here = "S1";
+  const rows = R.blocks.map((b) => {
+    if (b.step) return { b, from: here, to: here };
+    const screen = by[b.screen], action = screen && screen.actions[b.action];
+    if (!action) return { b, from: here, to: here, gone: true };
+    const broken = here !== screen.id, from = here;
+    here = by[action.result] ? action.result : action.result === "same" ? screen.id : null;
+    return { b, screen, action, from, to: here, broken };
+  });
+  return { rows, here, by };
+}
+function destText(doc, a, by) {
+  if (by[a.result]) return `→ ${a.result} ${by[a.result].title}${a.assumed ? " (추정)" : ""}`;
+  if (a.result === "same") return "같은 화면";
+  if (a.result === "external") return "다른 앱으로 나감";
+  return a.result === "pending" ? "아직 눌러 보지 않음" : a.reason;
+}
+const pickable = (a) => !!a.selector && !["skipped", "unreachable", "pending"].includes(a.result);
+function routeAdd(block) { R.blocks.push(block); R.shot = null; R.saved = null; renderRoute(); }
+function pathBlocks(doc, s) {
+  const by = Object.fromEntries(doc.screens.map((x) => [x.id, x]));
+  let here = by.S1; const out = [];
+  for (const edge of s.path) {
+    const want = JSON.stringify(edge.selector);
+    const i = here.actions.findIndex((a) => a.selector && JSON.stringify(a.selector) === want && a.result === edge.to);
+    if (i < 0) return null;
+    out.push({ screen: here.id, action: i }); here = by[edge.to];
+  }
+  return out;
+}
+async function routeTo(doc, s) {
+  const blocks = pathBlocks(doc, s);
+  if (!blocks) return toast("이 화면까지 가는 길을 지도에서 다시 찾지 못했습니다", true);
+  if (R.blocks.length && !await confirmDialog(`순서를 ‘${s.title}’까지 가는 길로 바꿀까요?`, `지금 짠 블록 ${R.blocks.length}개는 지워집니다.`, "바꾸기")) return;
+  R.blocks = blocks; R.shot = null; R.saved = null; renderRoute();
+  toast(blocks.length ? `‘${s.title}’까지 가는 길 ${blocks.length}개를 순서에 담았습니다` : "앱을 실행하면 바로 보이는 화면입니다");
+}
+function renderDiagram(doc, walk) {
+  const by = walk.by, W = 172, H = 46, COL = 236, ROW = 60;
+  const parent = (s) => (s.path.length ? (s.path.length > 1 ? s.path[s.path.length - 2].to : "S1") : null);
+  const kids = {};
+  for (const s of doc.screens) { const pa = parent(s); if (pa) (kids[pa] = kids[pa] || []).push(s.id); }
+  const pos = {}; let row = 0;
+  const place = (id, depth) => {
+    const mine = (kids[id] || []).filter((k) => !pos[k]);
+    pos[id] = { x: 12 + depth * COL, y: 0 };
+    if (!mine.length) { pos[id].y = 12 + row++ * ROW; return; }
+    for (const k of mine) place(k, depth + 1);
+    pos[id].y = (pos[mine[0]].y + pos[mine[mine.length - 1]].y) / 2;
+  };
+  place("S1", 0);
+  for (const s of doc.screens) if (!pos[s.id]) place(s.id, s.depth);  // 길이 끊긴 화면도 빠뜨리지 않는다
+  const used = new Set(), order = { S1: ["시작"] };
+  walk.rows.forEach((r, i) => {
+    if (!r.action) return;
+    if (r.to && r.to !== r.screen.id) used.add(`${r.screen.id}>${r.to}`);
+    if (r.to) (order[r.to] = order[r.to] || []).push(String(i + 1));
+  });
+  const curve = (a, b) => {
+    const x1 = pos[a].x + W, y1 = pos[a].y + H / 2, x2 = pos[b].x, y2 = pos[b].y + H / 2;
+    if (x2 > x1) { const m = (x1 + x2) / 2; return `M${x1},${y1} C${m},${y1} ${m},${y2} ${x2},${y2}`; }
+    const bx = pos[b].x + W / 2, top = pos[a].y > pos[b].y;  // 뒤로 가는 길은 상자 위나 아래로 돌려 그린다
+    return `M${pos[a].x + W / 2},${pos[a].y + (top ? 0 : H)} Q${(pos[a].x + bx + W / 2) / 2},${(pos[a].y + pos[b].y) / 2 + (top ? 40 : -40) + H / 2} ${bx},${pos[b].y + (top ? H : 0)}`;
+  };
+  const edges = [], labels = [], tree = new Set();
+  for (const s of doc.screens) {
+    const pa = parent(s); if (!pa || !pos[pa]) continue;
+    const key = `${pa}>${s.id}`, on = used.has(key), edge = s.path[s.path.length - 1];
+    tree.add(key);
+    edges.push(sv("path", { class: "dg-edge" + (on ? " on" : ""), d: curve(pa, s.id), "marker-end": `url(#dg-arrow${on ? "-on" : ""})` }));
+    labels.push(sv("text", { class: "dg-label" + (on ? " on" : ""), x: pos[s.id].x - 8, y: pos[s.id].y + H / 2 - 6, "text-anchor": "end" },
+      (edge.scroll ? "↓ " : "") + cut(edge.label, 11)));
+  }
+  const extra = new Set();
+  for (const s of doc.screens) for (const a of s.actions) {
+    if (!by[a.result] || a.result === s.id) continue;
+    const key = `${s.id}>${a.result}`;
+    if (tree.has(key) || extra.has(key)) continue;
+    const on = used.has(key);
+    if (!on && !$("map-all-edges").checked) continue;
+    extra.add(key);
+    edges.push(sv("path", { class: "dg-edge extra" + (on ? " on" : ""), d: curve(s.id, a.result), "marker-end": `url(#dg-arrow${on ? "-on" : ""})` }));
+  }
+  const nodes = doc.screens.map((s) => {
+    const cls = ["dg-node", s.overlay && "overlay", order[s.id] && "on", walk.here === s.id && "here"].filter(Boolean).join(" ");
+    const taps = s.actions.filter((a) => by[a.result] || a.result === "same").length, skipped = s.actions.filter((a) => a.result === "skipped").length;
+    const go = () => routeTo(doc, s);
+    return sv("g", { class: cls, transform: `translate(${pos[s.id].x},${pos[s.id].y})`, tabindex: "0", role: "button",
+      "aria-label": `${s.id} ${s.title} 화면까지 가는 길을 순서에 담기`, onclick: go, onkeydown: (e) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); go(); } } },
+      sv("title", {}, `${s.id} ${s.title}`),
+      sv("rect", { width: W, height: H, rx: 8 }),
+      sv("text", { x: 10, y: 19 }, `${s.id} ${cut(s.title, 11)}`),
+      sv("text", { class: "sub", x: 10, y: 36 }, `누름 ${taps}` + (skipped ? ` · 건너뜀 ${skipped}` : "") + (s.swipes ? ` · 내림 ${s.swipes}` : "")),
+      order[s.id] && sv("text", { class: "order", x: W - 8, y: 36, "text-anchor": "end" }, cut(order[s.id].join("·"), 9)));
+  });
+  const width = Math.max(...Object.values(pos).map((q) => q.x)) + W + 16, height = Math.max(...Object.values(pos).map((q) => q.y)) + H + 16;
+  const arrow = (id, color) => sv("marker", { id, viewBox: "0 0 10 10", refX: 9, refY: 5, markerWidth: 7, markerHeight: 7, orient: "auto-start-reverse" },
+    sv("path", { d: "M0,0 L10,5 L0,10 z", style: `fill: var(${color})` }));
+  $("map-diagram").replaceChildren(sv("svg", { width, height, viewBox: `0 0 ${width} ${height}`, role: "group", "aria-label": "화면 흐름도" },
+    sv("defs", {}, arrow("dg-arrow", "--field"), arrow("dg-arrow-on", "--accent")), ...edges, ...labels, ...nodes));
+}
+function renderRoute() {
+  const doc = M.doc; if (!doc) return;
+  const walk = walkRoute(doc), by = walk.by, cur = by[walk.here];
+  if (R.blocks.some((b) => !b.step && !(by[b.screen] && by[b.screen].actions[b.action]))) { R.blocks = []; return renderRoute(); }
+  renderDiagram(doc, walk);
+  // 지금 화면과 누를 수 있는 것
+  $("route-here").textContent = cur ? `지금 화면: ${cur.id} ${cur.title}` : "지금 화면: 지도에 없는 곳";
+  const shots = cur ? [cur.shot, ...(cur.shots || [])].filter(Boolean) : [];
+  if (!shots.includes(R.shot)) R.shot = shots[0] || null;
+  $("route-shot").hidden = !R.shot;
+  if (R.shot) { $("route-shot").src = `/api/maps/${enc(doc.app)}/${enc(R.shot)}?t=${doc.ended}`; $("route-shot").alt = `${cur.title} 화면`; }
+  $("route-shot-tabs").replaceChildren(...(shots.length > 1 ? shots.map((name, i) => h("button", { type: "button", "aria-pressed": String(name === R.shot),
+    onclick: () => { R.shot = name; renderRoute(); } }, i === 0 ? "처음 화면" : `내린 화면 ${i}`)) : []));
+  const hover = (i, on) => document.querySelectorAll(`[data-pick="${i}"]`).forEach((el) => el.classList.toggle("hover", on));
+  const add = (i) => routeAdd({ screen: cur.id, action: i });
+  const name = (a) => a.label + (a.omitted ? ` 외 비슷한 ${a.omitted}개` : "");
+  $("route-spots").replaceChildren(...(cur ? cur.actions.map((a, i) => (a.frame && (a.shot || cur.shot) === R.shot) && h("button", {
+    type: "button", class: "spot", "data-pick": i, disabled: !pickable(a), tabindex: "-1", "aria-hidden": "true",
+    title: pickable(a) ? `${name(a)} ${destText(doc, a, by)}` : `${a.label}: ${destText(doc, a, by)}`,
+    style: `left:${a.frame[0] * 100}%;top:${a.frame[1] * 100}%;width:${a.frame[2] * 100}%;height:${a.frame[3] * 100}%`,
+    onclick: () => add(i), onmouseenter: () => hover(i, true), onmouseleave: () => hover(i, false) })).filter(Boolean) : []));
+  $("route-picks").replaceChildren(...(cur ? cur.actions.map((a, i) => pickable(a)
+    ? h("li", {}, h("button", { type: "button", "data-pick": i, onclick: () => add(i), onmouseenter: () => hover(i, true), onmouseleave: () => hover(i, false) },
+      h("span", {}, (a.scroll ? "↓ " : "") + name(a)), h("span", { class: "to" }, destText(doc, a, by))))
+    : h("li", { class: "off" }, `${a.label}: ${destText(doc, a, by)}`))
+    : [h("li", { class: "off" }, "앞 블록이 지도에 없는 곳으로 갑니다(다른 앱 등). 여기서부터는 지도에서 고를 수 없습니다. 마지막 블록을 지우거나, 저장한 뒤 ‘플로우 만들기’에서 이어서 만드세요.")]));
+  // 내 순서
+  $("route-count").textContent = R.blocks.length ? `${R.blocks.length}개` : "";
+  const title = (id) => (by[id] ? `${id} ${by[id].title}` : "지도에 없는 곳");
+  const items = walk.rows.map((r) => {
+    if (r.b.step) { const [kind, chip, text] = ROUTE_STEP_TEXT[r.b.kind]; return { kind, chip, text }; }
+    return { kind: r.action.scroll ? "move" : "act", chip: r.action.scroll ? "내려서 누르기" : "누르기", text: r.action.label, state: r.broken ? "broken" : "",
+      sub: r.broken ? `${title(r.screen.id)} 화면의 버튼인데, 앞 블록까지 하면 ${title(r.from)}에 있습니다` : `${title(r.screen.id)} ${r.to === r.screen.id ? "(화면 그대로)" : "→ " + title(r.to)}` };
+  });
+  const changed = (focus) => { R.shot = null; R.saved = null; renderRoute(); focusKey(focus); };
+  blockList($("route-blocks"), items, {
+    key: "rb", start: `앱 실행 → ${title("S1")}`, end: R.blocks.length ? null : "아직 블록이 없습니다. 왼쪽 화면이나 가운데 목록에서 버튼을 고르세요.",
+    move: (from, to, dir) => { moveItem(R.blocks, from, to); changed(dir ? `rb-${to}-${(dir === "up" && to === 0) ? "down" : (dir === "down" && to === R.blocks.length - 1) ? "up" : dir}` : null); },
+    remove: (i) => { R.blocks.splice(i, 1); changed(R.blocks.length ? `rb-${Math.min(i, R.blocks.length - 1)}-del` : null); },
+  });
+  $("route-save").disabled = !R.blocks.length; $("route-clear").disabled = !R.blocks.length;
+  $("route-result").hidden = !R.saved;
+  if (R.saved) $("route-result").replaceChildren(h("span", {}, `‘${R.saved}’ 플로우로 저장했습니다. 아직 돌려 보지는 않았습니다. `),
+    h("button", { type: "button", onclick: async () => { if (await openFlow(R.saved)) show("build"); } }, "플로우 만들기에서 열어 돌려 보기"));
+  clearTimeout(R.previewTimer);
+  R.previewTimer = setTimeout(previewRoute, 150);
+}
+async function previewRoute() {
+  const doc = M.doc, sent = JSON.stringify(R.blocks);
+  if (!doc || !R.blocks.length) { $("route-warn").replaceChildren(); $("route-steps").replaceChildren(); $("route-preview").hidden = true; return; }
+  let res;
+  try { res = await api("POST", `maps/${enc(doc.app)}/route`, { blocks: R.blocks.map((b) => (b.step ? { step: b.step } : { screen: b.screen, action: b.action })) }); }
+  catch (e) { if (sent === JSON.stringify(R.blocks)) $("route-warn").replaceChildren(h("p", { class: "failure" }, e.message)); return; }
+  if (sent !== JSON.stringify(R.blocks)) return;
+  $("route-preview").hidden = false;
+  $("route-preview").querySelector("summary").textContent = `만들어질 스텝 ${res.steps.length}개 보기`;
+  $("route-steps").replaceChildren(...res.steps.map((t) => h("li", {}, t)));
+  $("route-warn").replaceChildren(...(res.warnings.length ? [h("div", { class: "failure", role: "status" },
+    h("strong", {}, `순서가 지도와 맞지 않는 곳이 ${res.warnings.length}군데 있습니다. 저장은 되지만 그 블록에서 실패할 수 있습니다.`),
+    ...res.warnings.map((w) => h("div", {}, w)))] : []));
+}
+document.querySelectorAll("[data-route-add]").forEach((b) => { b.onclick = () => routeAdd({ step: ROUTE_STEPS[b.dataset.routeAdd], kind: b.dataset.routeAdd }); });
+$("route-clear").onclick = async () => {
+  if (!await confirmDialog("순서를 모두 지울까요?", `블록 ${R.blocks.length}개가 지워집니다.`, "모두 지우기")) return;
+  R.blocks = []; R.shot = null; R.saved = null; renderRoute();
+};
+$("route-save").onclick = () => busy($("route-save"), "저장하는 중…", async () => {
+  const doc = M.doc, name = $("route-name").value.trim();
+  if (!name) { toast("플로우 이름을 적으세요", true); $("route-name").focus(); return; }
+  try {
+    const res = await api("POST", `maps/${enc(doc.app)}/route`, { name, save: true,
+      blocks: R.blocks.map((b) => (b.step ? { step: b.step } : { screen: b.screen, action: b.action })) });
+    await refreshState(); R.saved = res.name; renderRoute();
+  } catch (e) { fail(e); $("route-name").focus(); }
+});
+$("map-all-edges").addEventListener("change", () => renderRoute());
+document.querySelectorAll("input[name=mapmode]").forEach((r) => r.addEventListener("change", () => renderMap(M.doc)));
 async function openMap() {
   if (S.state && S.state.device) {
     try {
@@ -1388,6 +1764,13 @@ async function refreshMap(force) {
   renderMap(doc);
 }
 function renderMap(doc) {
+  M.doc = doc || null;
+  const route = !!doc && mapMode() === "route";
+  $("map-mode").hidden = !doc; $("map-grid").hidden = route; $("map-route").hidden = !route;
+  if (doc) {
+    const key = `${doc.app}|${doc.started}`;
+    if (R.mapKey !== key) { R.mapKey = key; R.blocks = []; R.shot = null; R.saved = null; }  // 지도를 새로 만들면 번호가 달라진다
+  }
   if (!doc) {
     $("map-summary").replaceChildren(h("p", { class: "empty-steps" },
       $("map-app").value ? "이 앱의 지도가 아직 없습니다. ‘탐색 시작’을 누르면 만듭니다." : "앱을 고르고 ‘탐색 시작’을 누르세요."));
@@ -1398,13 +1781,14 @@ function renderMap(doc) {
   const left = [["skipped", "건너뜀"], ["external", "다른 앱으로 나감"], ["unreachable", "다시 가지 못함"],
     ["pending", "아직 안 눌러 봄"], ["omitted", "비슷해서 생략"]].filter(([k]) => st[k]).map(([k, t]) => `${t} ${st[k]}개`);
   $("map-summary").replaceChildren(...[
-    h("p", {}, h("strong", {}, doc.app), ` · 화면 ${st.screens}개 · 누름 ${st.taps}번 · ${doc.stop_reason}`),
+    h("p", {}, h("strong", {}, doc.app), ` · 화면 ${st.screens}개 · 누름 ${st.taps}번${st.scrolls ? ` · 내림 ${st.scrolls}번` : ""} · ${doc.stop_reason}`),
     left.length > 0 && h("p", { class: "muted small" }, "누르지 않은 것: " + left.join(" · ")),
     doc.permissions.length > 0 && h("p", { class: "muted small" }, "거절한 권한 요청: " + doc.permissions.join(", ")),
     ...doc.notes.map((n) => h("p", { class: "note" }, n)),
   ].filter(Boolean));
+  if (route) return renderRoute();
   $("map-grid").replaceChildren(...doc.screens.map((s) => {
-    const path = s.path.length ? s.path.map((e) => e.label).join(" → ") : "앱을 실행하면 바로";
+    const path = s.path.length ? s.path.map((e) => (e.scroll ? "(내려서) " : "") + e.label).join(" → ") : "앱을 실행하면 바로";
     const name = h("input", { type: "text", value: `${s.title}까지`.replace(/[^\w가-힣 .\-]/g, " ").trim().slice(0, 40),
       "aria-label": `${s.title} 화면까지 가는 플로우의 이름`, autocomplete: "off", spellcheck: "false" });
     const save = h("button", { type: "button", onclick: () => busy(save, "저장하는 중…", async () => {
@@ -1422,8 +1806,9 @@ function renderMap(doc) {
       h("div", {},
         h("h3", {}, `${s.id} ${s.title}`),
         h("p", { class: "muted small" }, path),
+        s.swipes > 0 && h("p", { class: "muted small" }, `아래로 ${s.swipes}번 내려 봄${s.scroll_limit ? " (한도에 닿아 더 아래는 보지 않음)" : ""}`),
         h("ul", {}, s.actions.map((a) => {
-          const more = a.omitted ? ` 외 비슷한 ${a.omitted}개` : "";
+          const more = (a.omitted ? ` 외 비슷한 ${a.omitted}개` : "") + (a.scroll ? " (내려야 보임)" : "");
           const goes = !["skipped", "unreachable", "external", "same", "pending"].includes(a.result);
           const what = goes ? `→ ${a.result} ${titleOf[a.result] || ""}${a.assumed ? " (추정)" : ""}`
             : a.result === "same" ? "같은 화면으로 보임" : a.result === "pending" ? "아직 눌러 보지 않음" : a.reason;

@@ -815,6 +815,66 @@ def flow_to(doc: dict, screen: dict, name: str) -> flowmod.Flow:
     return flowmod.flow_from_dict(name, {"app": doc["app"], "steps": steps})
 
 
+ROUTE_STEPS = ("sleep", "screenshot", "swipe")  # 순서에 끼워 넣을 수 있는, 화면을 옮기지 않는 스텝
+
+
+def flow_from_route(doc: dict, blocks: list, name: str) -> tuple[flowmod.Flow, list[str]]:
+    """지도에서 고른 버튼을 순서대로 누르는 플로우. 순서가 지도와 안 맞는 곳은 경고로 돌려준다.
+
+    blocks의 항목은 `{"screen": "S1", "action": 3}`(그 화면의 3번 동작을 누름)이나
+    `{"step": {...}}`(쉬기, 스크린샷, 스와이프)이다.
+    """
+    if not isinstance(blocks, list) or not blocks:
+        raise SimapError("순서에 블록이 하나 이상 있어야 합니다")
+    if len(blocks) > 200:
+        raise SimapError("블록은 200개까지 넣을 수 있습니다")
+    by_id = {s["id"]: s for s in doc["screens"]}
+    steps: list[dict] = [{"do": "launch"}]
+    if by_id["S1"].get("anchor"):
+        steps.append({"do": "wait_visible", "target": by_id["S1"]["anchor"]})
+    here: str | None = "S1"
+    warnings: list[str] = []
+    for n, block in enumerate(blocks, 1):
+        if not isinstance(block, dict):
+            raise SimapError(f"{n}번 블록을 읽을 수 없습니다")
+        if "step" in block:
+            step = flowmod.parse_step(block["step"])
+            if step["do"] not in ROUTE_STEPS:
+                raise SimapError(f"{n}번 블록: 여기에는 쉬기, 스크린샷, 스와이프만 넣을 수 있습니다")
+            steps.append(step)
+            continue
+        screen = by_id.get(block.get("screen"))
+        index = block.get("action")
+        if screen is None or isinstance(index, bool) or not isinstance(index, int) \
+                or not 0 <= index < len(screen["actions"]):
+            raise SimapError(f"{n}번 블록이 가리키는 버튼이 지도에 없습니다. 지도를 다시 만들었다면 순서를 새로 짜세요")
+        action = screen["actions"][index]
+        # 탐색이 누르지 않기로 한 것은 여기서도 넣지 않는다. 누르기 직전에 위험한 이름으로 바뀐 버튼은 셀렉터가 남아 있다
+        if "selector" not in action or action["result"] in ("skipped", "unreachable", "pending"):
+            why = action.get("reason") or "탐색 때 눌러 보지 않은 요소입니다"
+            raise SimapError(f"{n}번 블록 ‘{action['label']}’은(는) 순서에 넣을 수 없습니다: {why}")
+        if here != screen["id"]:
+            was = f"{here} {by_id[here]['title']}" if here else "지도에 없는 곳"
+            warnings.append(f"{n}번 ‘{action['label']}’은(는) {screen['id']} {screen['title']} 화면의 버튼인데, "
+                            f"앞 블록까지 하면 {was}에 있습니다")
+        step = {"do": "tap", "target": action["selector"]}
+        if "label" not in action["selector"]:
+            step["note"] = action["label"]
+        if action.get("scroll"):
+            steps.append({**step, "do": "scroll_to"})
+        steps.append(step)
+        result = action["result"]
+        if result in by_id:
+            here = result
+            if by_id[result].get("anchor") and result != screen["id"]:
+                steps.append({"do": "wait_visible", "target": by_id[result]["anchor"]})
+        elif result == "same":
+            here = screen["id"]
+        else:
+            here = None  # 다른 앱으로 나갔거나, 탐색 때 눌러 보지 못한 버튼
+    return flowmod.flow_from_dict(name, {"app": doc["app"], "steps": steps}), warnings
+
+
 def path_text(doc: dict, screen: dict) -> str:
     if not screen["path"]:
         return "앱을 실행하면 바로"

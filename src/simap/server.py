@@ -304,6 +304,20 @@ class App:
         self.ws.save_flow(flow)
         return {"name": name, "steps": [flowmod.label(step) for step in flow.steps]}
 
+    def map_route(self, app_id: str, body: dict) -> dict:
+        """지도에서 고른 버튼 순서를 플로우로 만든다. save가 없으면 만들어 보기만 한다."""
+        doc = explore.load_map(self.ws, app_id)
+        name = flowmod.check_name(str(body.get("name") or ""), "플로우 이름") if body.get("save") else "미리 보기"
+        flow, warnings = explore.flow_from_route(doc, body.get("blocks"), name)
+        out = {"name": name, "steps": [flowmod.label(step) for step in flow.steps], "warnings": warnings,
+               "saved": False}
+        if body.get("save"):
+            if name in self.ws.flow_names() and not body.get("overwrite"):
+                raise SimapError(f"'{name}' 플로우가 이미 있습니다. 다른 이름을 쓰세요")
+            self.ws.save_flow(flow)
+            out["saved"] = True
+        return out
+
     def stop_run(self, run_id: str, body: dict) -> dict:
         loopmod.request_stop(self.ws, run_id, body.get("mode", "after"))
         return self.ws.read_run(run_id)
@@ -397,6 +411,8 @@ def make_handler(app: App, port: int):
                 return app.map_file(p[1], p[2])
             if m == ("POST", "maps") and len(p) == 3 and p[2] == "flow":
                 return app.map_flow(p[1], self._body())
+            if m == ("POST", "maps") and len(p) == 3 and p[2] == "route":
+                return app.map_route(p[1], self._body())
             if (method, *p) == ("POST", "explore"):
                 return app.start_explore(self._body())
             if (method, *p) == ("POST", "explore", "stop"):

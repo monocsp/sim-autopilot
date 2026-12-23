@@ -564,5 +564,108 @@ def test_U21_화면_지도에서_탐색하고_플로우를_만들어_돌린다(p
     page.click("#nav-build")
 
 
+def test_U23_지도에서_버튼을_골라_순서를_짜고_흐름도로_본다(page, workdir, backend, udid):
+    from simhelp import ROUTE_BUNDLE
+
+    page.click("#nav-map")
+    page.wait_for_selector(".map-card")
+    assert "내림" in page.locator("#map-summary").inner_text(), "탐색이 아래로 내려 본 횟수를 보여 준다"
+    assert "(내려야 보임)" in page.locator(".map-card:has(h3:text-is('S7 목록'))").inner_text()
+    page.locator("#map-mode label", has_text="흐름도와 순서 짜기").click()
+    page.wait_for_selector("#map-diagram svg .dg-node")
+    assert page.locator("#map-diagram .dg-node").count() >= 17
+    assert "S1 홈" in page.locator("#route-here").inner_text()
+    assert page.locator("#route-shot").evaluate("img => img.complete && img.naturalWidth > 0")
+    off = page.locator("#route-spots .spot[title^='전체 삭제']")
+    assert off.is_disabled() and "위험" in off.get_attribute("title"), "위험한 버튼은 고를 수 없게 흐리게 표시한다"
+    shot(page, "u23-route-start")
+
+    # 스크린샷 위의 버튼을 마우스로 누르면 순서에 들어가고 그 화면으로 넘어간다
+    page.locator("#route-spots .spot[title^='목록 →']").click()
+    page.wait_for_function("document.querySelector('#route-here').textContent.includes('목록')")
+    assert page.locator("#route-shot-tabs button").count() >= 2, "내린 화면의 스크린샷을 골라 볼 수 있다"
+    page.locator("#route-picks button", has_text="이용 안내").click()
+    page.wait_for_function("document.querySelector('#route-here').textContent.includes('이용 안내')")
+    page.locator("#route-picks button", has_text="뒤로").click()
+    page.locator("[data-route-add=screenshot]").click()
+    blocks = page.locator("#route-blocks li[draggable]")
+    assert blocks.count() == 4
+    assert "내려서 누르기" in blocks.nth(1).inner_text() and "→ S" in blocks.nth(1).inner_text()
+    page.wait_for_function("document.querySelector('#route-preview summary').textContent.includes('스텝 10개')")
+    page.locator("#route-preview summary").click()
+    assert "보일 때까지 아래로 스크롤" in page.locator("#route-steps").inner_text()
+    assert page.locator("#map-diagram .dg-edge.on").count() >= 2 and page.locator("#map-diagram .dg-node.here").count() == 1
+    assert page.locator("#route-warn").inner_text().strip() == ""
+    shot(page, "u23-route-built")
+
+    # 블록을 끌어 순서를 바꾸면, 지도와 안 맞는 곳을 바로 알려 준다
+    blocks.nth(0).drag_to(blocks.nth(1))
+    page.wait_for_selector("#route-blocks li.broken")
+    page.wait_for_function("document.querySelector('#route-warn').textContent.includes('맞지 않는 곳')")
+    assert "화면의 버튼인데" in page.locator("#route-blocks li.broken").first.inner_text()
+    shot(page, "u23-route-broken")
+    page.locator("#route-blocks").get_by_role("button", name="2번 블록 위로").click()
+    page.wait_for_function("!document.querySelector('#route-blocks li.broken')")
+    page.wait_for_function("document.querySelector('#route-warn').textContent.trim() === ''")
+
+    page.click("#route-save")
+    page.wait_for_function("document.querySelector('#toast').textContent.includes('이름을 적으세요')")
+    page.locator("#toast button").click()
+    page.fill("#route-name", "지도-순서")
+    page.click("#route-save")
+    page.wait_for_selector("#route-result:not([hidden])")
+    assert "scroll_to" in (workdir / "flows" / "지도-순서.yaml").read_text(encoding="utf-8")
+    page.locator("#route-result button").click()
+    page.wait_for_function("document.querySelector('#flow-name').value === '지도-순서'")
+    assert len(steps(page)) == 10
+    page.click("#run-flow")
+    page.locator("#flow-result.ok", has_text="끝까지 실행됐습니다 (스텝 10개)").wait_for(timeout=90000)
+    by_id = {el.id: el for el in backend.screen(udid).elements}
+    assert "go-notice" not in by_id and "go-guide" in by_id, "이용 안내에 들어갔다가 내려 둔 목록으로 돌아와 있다"
+    shot(page, "u23-route-run")
+
+    # 흐름도에서 화면을 누르면 거기까지 가는 길이 순서에 담긴다
+    page.click("#nav-map")
+    page.wait_for_selector("#map-diagram svg .dg-node")
+    page.locator("#map-diagram .dg-node", has_text="결과 화면").click()
+    page.click("#confirm-ok")
+    page.wait_for_function("document.querySelectorAll('#route-blocks li[draggable]').length === 2")
+    assert "결과 화면" in page.locator("#route-here").inner_text()
+    page.check("#map-all-edges")
+    assert page.locator("#map-diagram .dg-edge.extra").count() > 5
+    shot(page, "u23-diagram")
+    page.click("#nav-build")
+    backend.launch(udid, ROUTE_BUNDLE)
+    time.sleep(1.5)
+    assert label_of(backend, udid, "danger-count") == "위험 동작 횟수: 0"
+
+
+def test_U24_플로우를_블록으로_보고_끌어서_순서를_바꾼다(page):
+    assert page.input_value("#flow-name") == "지도-순서"
+    before = steps(page)
+    page.locator("label", has_text="블록").first.click()
+    page.wait_for_selector("#flow-blocks li[draggable]")
+    blocks = page.locator("#flow-blocks li[draggable]")
+    assert blocks.count() == len(before) and page.locator("#steps").is_hidden()
+    text = page.locator("#flow-blocks").inner_text()
+    assert "시작" in text and "끝" in text and "스크롤" in text and "기다림" in text and "기록" in text
+    shot(page, "u24-flow-blocks")
+    last = blocks.count() - 1
+    assert "스크린샷" in blocks.nth(last).inner_text()
+    blocks.nth(last).drag_to(blocks.nth(0))
+    page.wait_for_function("document.querySelector('#flow-blocks li[draggable]').textContent.includes('스크린샷')")
+    assert page.inner_text("#save-flow") == "저장", "순서를 바꾸면 저장할 것이 생긴다"
+    page.locator("#flow-blocks").get_by_role("button", name="1번 블록 아래로").click()
+    assert "스크린샷" in page.locator("#flow-blocks li[draggable]").nth(1).inner_text()
+    page.locator("#flow-blocks li[draggable]").nth(2).locator("button.text").click()
+    page.wait_for_selector("#steps .editor")
+    assert page.locator("#flow-blocks").is_hidden(), "블록을 누르면 목록으로 돌아가 그 스텝을 고친다"
+    after = steps(page)
+    assert sorted(after) == sorted(before) and after != before and "스크린샷" in after[1]
+    page.click("#add-scroll")
+    page.wait_for_selector("#steps .editor input[id$='-max']")
+    assert "보일 때까지 아래로 스크롤" in steps(page)[-1]
+
+
 def test_U22_진행_중에_자바스크립트_오류가_없었다(page):
     assert page.errors == []

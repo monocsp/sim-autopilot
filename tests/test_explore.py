@@ -442,6 +442,66 @@ def test_maps_are_kept_per_app_and_listed(tmp_path):
         explore.map_dir(ws, "../밖")
 
 
+# 지도에서 고른 버튼 순서로 플로우 만들기 ---------------------------------
+
+def index_of(screen, label):
+    return next(i for i, a in enumerate(screen["actions"]) if a["label"] == label)
+
+
+def test_route_taps_the_picked_buttons_in_order_and_waits_for_each_screen(tmp_path):
+    doc = explorer(simple_app(), tmp_path).run()
+    s = by_title(doc)
+    blocks = [{"screen": s["홈"]["id"], "action": index_of(s["홈"], "프로필")},
+              {"step": {"do": "screenshot", "name": "프로필"}},
+              {"screen": s["프로필"]["id"], "action": index_of(s["프로필"], "뒤로")},
+              {"screen": s["홈"]["id"], "action": index_of(s["홈"], "프로필")}]
+    flow, warnings = explore.flow_from_route(doc, blocks, "왕복")
+    assert warnings == []
+    assert [x["do"] for x in flow.steps] == ["launch", "wait_visible", "tap", "wait_visible", "screenshot",
+                                             "tap", "wait_visible", "tap", "wait_visible"]
+    assert flow.steps[5]["target"] == {"id": "BackButton"} and flow.steps[2]["note"] == "프로필"
+    assert all("frame" in a for a in s["홈"]["actions"]), "스크린샷 위에 그릴 자리를 지도에 남긴다"
+
+
+def test_route_out_of_order_is_built_but_warned(tmp_path):
+    doc = explorer(simple_app(), tmp_path).run()
+    s = by_title(doc)
+    flow, warnings = explore.flow_from_route(
+        doc, [{"screen": s["프로필"]["id"], "action": index_of(s["프로필"], "편집")}], "끊긴 순서")
+    assert len(warnings) == 1 and "프로필 화면의 버튼인데" in warnings[0] and "S1 홈" in warnings[0]
+    assert flow.steps[2]["do"] == "tap"
+
+
+def test_route_refuses_buttons_that_were_never_pressed_and_other_step_kinds(tmp_path):
+    doc = explorer(simple_app(), tmp_path).run()
+    home = by_title(doc)["홈"]
+    with pytest.raises(SimapError, match="위험"):
+        explore.flow_from_route(doc, [{"screen": "S1", "action": index_of(home, "전체 삭제")}], "x")
+    with pytest.raises(SimapError, match="지도에 없습니다"):
+        explore.flow_from_route(doc, [{"screen": "S1", "action": 99}], "x")
+    with pytest.raises(SimapError, match="쉬기, 스크린샷, 스와이프만"):
+        explore.flow_from_route(doc, [{"step": {"do": "type", "text": "a"}}], "x")
+    with pytest.raises(SimapError, match="하나 이상"):
+        explore.flow_from_route(doc, [], "x")
+
+
+def test_route_adds_scroll_to_for_a_button_below_the_fold(tmp_path):
+    doc = explorer(tall_app(), tmp_path).run()
+    lst = by_title(doc)["목록"]
+    flow, _ = explore.flow_from_route(doc, [{"screen": lst["id"], "action": index_of(lst, "약관 보기")}], "약관")
+    assert [x["do"] for x in flow.steps] == ["launch", "wait_visible", "scroll_to", "tap", "wait_visible"]
+
+
+def test_route_refuses_a_button_that_turned_dangerous_right_before_the_tap(tmp_path):
+    """후보일 때는 '다음'이었다가 누르기 직전에 '기록 삭제'가 된 버튼: 셀렉터는 지도에 남지만 순서에는 못 넣는다."""
+    doc = explorer(simple_app(), tmp_path).run()
+    home = by_title(doc)["홈"]
+    i = index_of(home, "프로필")
+    home["actions"][i].update(result="skipped", reason="누르기 직전에 다시 보니 위험할 수 있는 이름입니다 (‘삭제’)")
+    with pytest.raises(SimapError, match="순서에 넣을 수 없습니다.*위험"):
+        explore.flow_from_route(doc, [{"screen": home["id"], "action": i}], "x")
+
+
 def test_a_screen_made_only_of_elements_seen_while_scrolling_is_still_a_new_screen(tmp_path):
     """내려 본 화면의 요소 일부만 가진 다른 화면을 같은 화면으로 합치지 않는다."""
     rows = [el(f"글 {n}", type="StaticText", y=100.0 * n) for n in range(1, 16)]

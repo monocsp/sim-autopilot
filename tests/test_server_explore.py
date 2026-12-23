@@ -108,3 +108,20 @@ def test_탐색_중에는_기기가_잠기고_두_번째_탐색은_거절한다(
     # 첫 화면을 보기도 전에 멈췄으므로 지도는 만들지 않고 이유만 남긴다
     assert data["maps"] == [] and "중단" in data["exploring"]["error"]
     assert client.get("/api/state").json["busy"] is None
+
+
+def test_고른_버튼_순서를_미리_보고_플로우로_저장한다(client, ws):
+    client.post("/api/explore", {"app": "dev.fake.app", "confirmed": True})
+    doc = wait_done(client)["maps"][0]
+    home = next(s for s in doc["screens"] if s["title"] == "홈")
+    blocks = [{"screen": home["id"], "action": next(i for i, a in enumerate(home["actions"]) if a["label"] == "프로필")},
+              {"step": {"do": "sleep", "seconds": 1}}]
+    preview = client.post("/api/maps/dev.fake.app/route", {"blocks": blocks}).json
+    assert preview["saved"] is False and preview["warnings"] == [] and "1초 쉬기" in preview["steps"]
+    assert "내 순서" not in ws.flow_names()
+    r = client.post("/api/maps/dev.fake.app/route", {"blocks": blocks, "name": "내 순서", "save": True})
+    assert r.status == 200 and r.json["saved"] is True and "내 순서" in ws.flow_names()
+    again = client.post("/api/maps/dev.fake.app/route", {"blocks": blocks, "name": "내 순서", "save": True})
+    assert again.status == 400 and "이미 있습니다" in again.error
+    bad = client.post("/api/maps/dev.fake.app/route", {"blocks": [{"screen": "S1", "action": 99}]})
+    assert bad.status == 400 and "지도에 없습니다" in bad.error
