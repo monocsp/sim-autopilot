@@ -198,7 +198,8 @@ def test_screen_and_action_limits_stop_with_a_reason(tmp_path):
     doc = explorer(simple_app(), tmp_path, max_screens=2).run()
     assert doc["stats"]["screens"] == 2
     doc = explorer(simple_app(), tmp_path, max_actions=1).run()
-    assert doc["stats"]["taps"] == 1 and "한도" in doc["stop_reason"] and doc["stats"]["pending"] > 0
+    assert doc["stats"]["taps"] + doc["stats"]["scrolls"] == 1
+    assert "한도" in doc["stop_reason"] and doc["stats"]["pending"] > 0
 
 
 def test_time_limit(tmp_path):
@@ -298,6 +299,114 @@ def test_tabs_are_assumed_after_going_to_the_same_place_twice(tmp_path):
     assert all(a["result"] == by_title(doc)["설정"]["id"] for a in assumed if a["label"] == "설정")
 
 
+# 스크롤 ------------------------------------------------------------------
+
+class TallApp(FakeApp):
+    """세로로 긴 화면을 흉내 낸다. 제목·탭·뒤로 버튼은 제자리에 있고 나머지는 밀면 올라간다.
+
+    화면 밖 요소는 목록에서 빠진다(실제 목록도 보이는 행만 만든다). 화면마다 내린 위치를 기억한다.
+    """
+
+    def __init__(self, screens, moves, start="home"):
+        self.offsets: dict[str, float] = {}
+        super().__init__(screens, moves, start)
+        self._render()
+
+    @staticmethod
+    def fixed(e):
+        return e.type in ("Heading", "RadioButton") or e.id == "BackButton"
+
+    def _render(self):
+        off = self.offsets.get(self.at, 0.0)
+        out = []
+        for e in self.pages[self.at]:
+            if self.fixed(e):
+                out.append(e)
+            elif -60 < e.y - off < self.h + 60:
+                out.append(Element(**{**e.__dict__, "y": e.y - off}))
+        self.elements = out
+
+    def _go(self, name):
+        super()._go(name)
+        self._render()
+
+    def launch(self, udid, bundle):
+        self.offsets = {}
+        super().launch(udid, bundle)
+
+    def swipe(self, udid, x1, y1, x2, y2, seconds):
+        super().swipe(udid, x1, y1, x2, y2, seconds)
+        bottom = max(e.y + e.h for e in self.pages[self.at])
+        limit = max(0.0, bottom - self.h)
+        self.offsets[self.at] = min(limit, max(0.0, self.offsets.get(self.at, 0.0) + (y1 - y2)))
+        self._render()
+
+
+def tall_app(extra=()):
+    rows = [el(f"항목 {n}", id=f"item-{n}", y=50.0 * n) for n in range(1, 31)]
+    home = [el("목록", type="Heading"), *rows, el("약관 보기", id="go-terms", y=1600), *extra]
+    screens = {"home": home, "detail": page("상세", el("Back", id="BackButton")),
+               "terms": page("약관", el("Back", id="BackButton"))}
+    moves = {("home", f"item-{n}"): "detail" for n in range(1, 31)}
+    moves |= {("home", "go-terms"): "terms", ("detail", "BackButton"): "home", ("terms", "BackButton"): "home"}
+    return TallApp(screens, moves)
+
+
+def test_scrolling_finds_what_is_below_the_first_screen(tmp_path):
+    app = tall_app()
+    doc = explorer(app, tmp_path).run()
+    screens = by_title(doc)
+    assert set(screens) == {"목록", "상세", "약관"}  # 내린 목록을 새 화면으로 세지 않는다
+    terms = next(a for a in screens["목록"]["actions"] if a["label"] == "약관 보기")
+    assert terms["scroll"] is True and terms["result"] == screens["약관"]["id"]
+    assert screens["약관"]["path"] == [{"selector": {"id": "go-terms"}, "label": "약관 보기", "scroll": True,
+                                       "to": screens["약관"]["id"]}]
+    assert [k for k in app.pressed if k.startswith("item-")] == ["item-1"]
+    assert screens["목록"]["actions"][0]["omitted"] == 29
+    assert doc["stats"]["scrolls"] >= screens["목록"]["swipes"] > 0 and screens["목록"]["shots"]
+    assert doc["stats"]["pending"] == 0 and doc["stats"]["unreachable"] == 0
+
+
+def test_flow_to_a_screen_below_the_fold_scrolls_to_the_button_first(tmp_path):
+    from simap.runner import Runner
+
+    app = tall_app()
+    doc = explorer(app, tmp_path).run()
+    flow = explore.flow_to(doc, by_title(doc)["약관"], "약관까지")
+    assert [s["do"] for s in flow.steps] == ["launch", "wait_visible", "scroll_to", "tap", "wait_visible"]
+    assert "scroll_to" in flow.to_yaml()
+    app.pressed.clear()
+    Runner(app, UDID, sleep=lambda s: None, launch_settle=0, settle=0).run_flow(flow)
+    assert app.at == "terms" and app.pressed == ["go-terms"]
+
+
+def test_dangerous_button_below_the_fold_is_listed_but_not_pressed(tmp_path):
+    app = tall_app(extra=[el("계정 삭제", id="wipe", y=1700), el("알림", type="Switch", y=1750)])
+    doc = explorer(app, tmp_path).run()
+    reasons = {a["label"]: a.get("reason", "") for a in by_title(doc)["목록"]["actions"]}
+    assert "위험" in reasons["계정 삭제"] and "스위치" in reasons["알림"] and "wipe" not in app.pressed
+
+
+def test_scrolling_can_be_turned_off_and_is_capped_per_screen(tmp_path):
+    doc = explorer(tall_app(), tmp_path, max_scrolls=0).run()
+    assert set(by_title(doc)) == {"목록", "상세"} and doc["stats"]["scrolls"] == 0
+    doc = explorer(tall_app(), tmp_path, max_scrolls=2).run()
+    lst = by_title(doc)["목록"]
+    assert lst["swipes"] == 2 and lst["scroll_limit"] is True and "약관" not in by_title(doc)
+
+
+def test_rows_under_the_tab_bar_wait_until_they_scroll_into_reach(tmp_path):
+    tabs = [el("홈", id="tab-home", type="RadioButton", y=720, h=80)]
+    home = [el("홈", type="Heading"), el("위", id="a", y=100), el("깔린 버튼", id="b", y=740), *tabs]
+    home.append(el("끝", type="StaticText", y=1000))
+    app = TallApp({"home": home, "a": page("가 화면", el("Back", id="BackButton")),
+                   "b": page("나 화면", el("Back", id="BackButton"))},
+                  {("home", "a"): "a", ("home", "b"): "b", ("a", "BackButton"): "home", ("b", "BackButton"): "home"})
+    doc = explorer(app, tmp_path).run()
+    assert "나 화면" in by_title(doc)
+    assert next(a for a in by_title(doc)["홈"]["actions"] if a["label"] == "깔린 버튼")["scroll"] is True
+
+
 # 지도에서 플로우 만들기 -------------------------------------------------
 
 def test_flow_to_a_screen_taps_the_path_and_waits_for_each_arrival(tmp_path):
@@ -331,3 +440,40 @@ def test_maps_are_kept_per_app_and_listed(tmp_path):
         explore.load_map(ws, "dev.other")
     with pytest.raises(SimapError):
         explore.map_dir(ws, "../밖")
+
+
+def test_a_screen_made_only_of_elements_seen_while_scrolling_is_still_a_new_screen(tmp_path):
+    """내려 본 화면의 요소 일부만 가진 다른 화면을 같은 화면으로 합치지 않는다."""
+    rows = [el(f"글 {n}", type="StaticText", y=100.0 * n) for n in range(1, 16)]
+    home = [el("제목", id="title", type="Heading"), el("닫기", id="close", y=60), el("위", id="top", y=150),
+            el("열기", id="open", y=1700), *rows]
+    inner = [el("안쪽", id="title", type="Heading"), el("닫기", id="close", y=60)]
+    app = TallApp({"home": home, "inner": inner}, {("home", "open"): "inner", ("inner", "close"): "home"})
+    doc = explorer(app, tmp_path).run()
+    assert len(doc["screens"]) == 2
+    opened = next(a for s in doc["screens"] for a in s["actions"] if a["label"] == "열기")
+    assert opened["result"] == "S2" and doc["stats"]["unreachable"] == 0
+
+
+def test_budget_is_checked_before_every_swipe_and_tap(tmp_path):
+    for limit in range(1, 12):
+        app = tall_app()
+        doc = explorer(app, tmp_path, max_actions=limit).run()
+        assert len(app.taps()) + len([c for c in app.calls if c[0] == "swipe"]) <= limit
+        assert doc["stats"]["taps"] + doc["stats"]["scrolls"] <= limit
+
+
+def test_an_interrupted_scroll_is_noted_and_exploration_goes_on(tmp_path):
+    app = tall_app()
+    real, count = app.swipe, []
+
+    def flaky(*args):
+        count.append(1)
+        if len(count) == 2:
+            app.fail_next["swipe"] = "Error: Input stopped."
+        real(*args)
+
+    app.swipe = flaky
+    doc = explorer(app, tmp_path).run()
+    assert "약관" in by_title(doc) and doc["stats"]["pending"] == 0
+    assert any("입력이 끊긴" in n for n in doc["notes"]) and "오류" not in doc["stop_reason"]

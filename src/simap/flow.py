@@ -24,9 +24,10 @@ DIRECTIONS = {
 DIRECTION_KO = {"up": "위로", "down": "아래로", "left": "왼쪽으로", "right": "오른쪽으로"}
 KINDS = (
     "launch", "terminate", "tap", "long_press", "type", "swipe",
-    "wait_visible", "wait_gone", "expect_text", "sleep", "press", "screenshot",
+    "wait_visible", "wait_gone", "expect_text", "sleep", "press", "screenshot", "scroll_to",
 )
-TARGET_KINDS = ("tap", "long_press", "wait_visible", "wait_gone", "expect_text")
+TARGET_KINDS = ("tap", "long_press", "wait_visible", "wait_gone", "expect_text", "scroll_to")
+SCROLL_MAX = 10  # scroll_to가 따로 적지 않으면 미는 횟수
 # 요소를 가리키는 스텝에 붙이는 결과 처리.
 #   optional: true      요소가 없으면(조건이 안 맞으면) 회차를 실패시키지 않고 이 스텝을 건너뛴다
 #   on_success: done    이 스텝이 성공하면 남은 스텝과 회차를 돌지 않고 루프를 완료로 끝낸다
@@ -94,6 +95,9 @@ def parse_step(raw) -> dict:
     elif kind == "expect_text":
         step["target"], opts = _split_target(value, ("timeout", "note", *OUTCOME_KEYS, "equals", "contains"))
         step.update(opts)
+    elif kind == "scroll_to":
+        step["target"], opts = _split_target(value, ("note", *OUTCOME_KEYS, "max"))
+        step.update(opts)
     elif kind == "type":
         step["text"] = value
     elif kind == "swipe":
@@ -152,6 +156,9 @@ def _validate(step: dict) -> dict:
     elif kind == "long_press":
         allowed |= {"seconds"}
         step["seconds"] = _number(step.get("seconds", 1.0), "seconds", 0.1, 10)
+    elif kind == "scroll_to":
+        allowed |= {"max"}
+        step["max"] = int(_number(step.get("max", SCROLL_MAX), "max", 1, 50))
     elif kind == "expect_text":
         allowed |= {"equals", "contains"}
         if ("equals" in step) == ("contains" in step):
@@ -205,6 +212,8 @@ def dump_step(step: dict):
         target = rest.pop("target")
         if kind == "long_press" and rest.get("seconds") == 1.0:
             rest.pop("seconds")
+        if kind == "scroll_to" and rest.get("max") == SCROLL_MAX:
+            rest.pop("max")
         if not rest and list(target) == ["label"]:
             return {kind: target["label"]}
         return {kind: {**target, **rest}}
@@ -267,6 +276,8 @@ def _label(step: dict) -> str:
             return f"{DIRECTION_KO[step['direction']]} 스와이프"
         f, t = step["from"], step["to"]
         return f"스와이프 ({f[0]:.2f}, {f[1]:.2f}) → ({t[0]:.2f}, {t[1]:.2f})"
+    if kind == "scroll_to":
+        return f"보일 때까지 아래로 스크롤 {_target_text(step)}"
     if kind == "wait_visible":
         return f"나타날 때까지 대기 {_target_text(step)}"
     if kind == "wait_gone":

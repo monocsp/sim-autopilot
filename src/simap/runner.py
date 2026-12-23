@@ -113,6 +113,29 @@ class Runner:
                 step["seconds"],
             )
             self.pause(self.settle)
+        elif kind == "scroll_to":
+            broken = []
+
+            def swipe(screen):
+                # 미는 도중에 입력이 끊겼다는 오류가 가끔 난다. 스크롤은 누르기와 달리 매번 화면을 다시 읽고
+                # 다음을 정하므로, 같은 스와이프를 되풀이하지 않고 읽은 화면에서 이어 간다. 두 번째부터는 실패다
+                try:
+                    b.swipe(udid, *_scaled(sel.SCROLL_FROM, screen), *_scaled(sel.SCROLL_TO, screen),
+                            sel.SCROLL_SECONDS)
+                except Cancelled:
+                    raise
+                except SimapError:
+                    broken.append(1)
+                    if len(broken) > 1:
+                        raise
+                    self.pause(self.settle)
+                    return False
+                self.pause(self.settle)
+                return True
+            try:
+                scroll_to(step["target"], read=lambda: b.screen(udid), swipe=swipe, max_swipes=step["max"])
+            except NotFound as e:
+                raise TimedOut(str(e), missing=True) from e
         elif kind == "wait_visible":
             self._wait(lambda s: sel.resolve_point(s, step["target"]), wait)
         elif kind == "wait_gone":
@@ -187,6 +210,50 @@ class Runner:
         except SimapError:
             pass
         return saved
+
+
+def _scaled(point, screen) -> tuple[float, float]:
+    return point[0] * screen.w, point[1] * screen.h
+
+
+def scroll_to(target: dict, *, read, swipe, max_swipes: int):
+    """target이 누를 수 있는 자리에 올 때까지 화면을 아래로 내린다. (요소, 화면, 민 횟수)를 돌려준다.
+
+    위로는 올리지 않는다. 화면이 더 내려가지 않으면 그 자리에서 보이는 것으로 충분하다고 본다.
+    조건에 맞는 요소가 여럿이면 Ambiguous가 그대로 나간다.
+    """
+    what = sel.describe(target)
+    screen = read()
+    for done in range(max_swipes + 1):
+        try:
+            el = sel.resolve(screen, target)
+        except NotFound:
+            el = None
+        top, bottom = sel.tap_area(screen)
+        if el is not None:
+            cy = el.center[1]
+            if top <= cy <= bottom:
+                return el, screen, done
+            if el.y < 0:
+                raise NotFound(f"{what} 요소가 이미 위로 지나갔습니다. 이 스텝은 아래로만 내립니다")
+            if cy < top:
+                return el, screen, done  # 화면 위쪽에 온전히 보인다. 제목 막대의 버튼처럼 움직이지 않는 요소다
+        if done == max_swipes:
+            break
+        sent = swipe(screen)  # False면 미는 도중 끊겼다. 안 움직였어도 끝에 닿았다고 보지 않는다
+        after = read()
+        if sent is not False and sel.layout(after) == sel.layout(screen):
+            # 더 내려가지 않는다. 멈춘 화면에서 다시 찾아, 탭 막대에 가리지 않았으면 그 자리로 충분하다
+            try:
+                el = sel.resolve(after, target)
+            except NotFound:
+                el = None
+            bar = sel.tab_bar_top(after)
+            if el is not None and 0 <= el.center[1] <= after.h and (bar is None or el.center[1] < bar):
+                return el, after, done + 1
+            raise NotFound(f"끝까지 내렸지만 {what} 요소가 없습니다")
+        screen = after
+    raise NotFound(f"{max_swipes}번 내렸지만 {what} 요소가 보이지 않습니다. max를 늘려 보세요")
 
 
 def _text_matches(el, step: dict) -> bool:

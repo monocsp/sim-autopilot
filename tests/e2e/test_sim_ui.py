@@ -531,7 +531,7 @@ def test_U21_화면_지도에서_탐색하고_플로우를_만들어_돌린다(p
     page.wait_for_function("document.querySelector('#map-progress-text').textContent.includes('화면 3개')", timeout=60000)
     assert "화면 탐색" in page.locator("#banner-text").inner_text(), "탐색 중에는 기기가 쓰이는 중이라고 알린다"
     shot(page, "u21-exploring")
-    page.wait_for_selector("#map-progress", state="hidden", timeout=420000)
+    page.wait_for_selector("#map-progress", state="hidden", timeout=600000)
     page.wait_for_selector(".map-card")
     cards = page.locator(".map-card")
     assert cards.count() >= 15

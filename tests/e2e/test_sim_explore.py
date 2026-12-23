@@ -18,7 +18,7 @@ from simhelp import ROUTE_APP, ROUTE_BUNDLE, label_of
 
 @pytest.fixture(scope="module")
 def explored(tmp_path_factory, backend, udid):
-    """앱을 처음 상태로 설치해 한 번 탐색한다. 3분쯤 걸려서 시나리오들이 결과를 같이 쓴다."""
+    """앱을 처음 상태로 설치해 한 번 탐색한다. 5분쯤 걸려서 시나리오들이 결과를 같이 쓴다."""
     from simhelp import Cli
 
     if not ROUTE_APP.exists():
@@ -118,6 +118,44 @@ def test_X06_지도에서_만든_플로우가_그_화면까지_간다(explored, 
     shoot(f"x06-{proof}")
 
 
+def test_X09_내려야_보이는_화면을_찾고_아래쪽_위험한_버튼은_누르지_않는다(explored, shoot):
+    cli, doc, out = explored
+    found = titles(doc)
+    assert {"이용 안내", "오픈소스 라이선스"} <= set(found), "목록 30행 아래와 설정 맨 아래의 화면"
+    guide = action(found["목록"], "이용 안내")
+    assert guide["scroll"] is True and guide["result"] == found["이용 안내"]["id"]
+    assert found["이용 안내"]["path"][-1]["scroll"] is True
+    wipe = action(found["설정"], "계정 삭제")
+    assert wipe["scroll"] is True and "위험" in wipe["reason"]
+    assert found["목록"]["swipes"] >= 2 and found["설정"]["swipes"] >= 1 and doc["stats"]["scrolls"] >= 3
+    assert sum(1 for s in doc["screens"] if s["title"].startswith("목록")) == 1, "내린 목록을 새 화면으로 세지 않는다"
+    assert action(found["목록"], "항목 1")["omitted"] == 29, "내려서 보인 행까지 한 묶음으로 센다"
+    assert found["홈"]["swipes"] == 0 and found["프로필"]["swipes"] == 0, "내용이 짧은 화면은 내려 보지 않는다"
+    assert "아래로 내려 눌러 볼 것 1개를 더 찾음" in out
+    import shutil
+
+    from simhelp import SHOTS
+
+    folder = cli.dir / ".simap" / "maps" / ROUTE_BUNDLE
+    shutil.copy(folder / guide["shot"], SHOTS / "x09-scrolled-list.png")
+    shutil.copy(folder / wipe["shot"], SHOTS / "x09-scrolled-settings.png")
+
+
+@pytest.mark.parametrize("title, proof", [("이용 안내", "guide-text"), ("오픈소스 라이선스", "license-text")])
+def test_X10_내려야_보이는_화면까지_가는_플로우는_스크롤해서_찾는다(explored, backend, udid, shoot, title, proof):
+    cli, doc, _ = explored
+    name = f"to-{proof}"
+    r = cli("map", "flow", title, name)
+    assert r.returncode == 0, r.stderr
+    assert "보일 때까지 아래로 스크롤" in r.stdout
+    assert "scroll_to" in (cli.dir / "flows" / f"{name}.yaml").read_text(encoding="utf-8")
+    backend.launch(udid, ROUTE_BUNDLE)
+    r = cli("run", name, "-v")
+    assert r.returncode == 0, r.stdout + r.stderr
+    assert label_of(backend, udid, proof) is not None
+    shoot(f"x10-{proof}")
+
+
 def test_X07_지도를_다시_보고_없는_화면을_고르면_있는_화면을_알려_준다(explored):
     cli, doc, _ = explored
     shown = cli("map", "show").stdout
@@ -134,5 +172,6 @@ def test_X08_확인_없이는_시작하지_않고_한도에_닿으면_이유를_
     r = cli("explore", "--app", ROUTE_BUNDLE, "--yes", "--max-actions", "4", timeout=300)
     assert r.returncode == 0, r.stderr
     doc = json.loads((cli.dir / ".simap" / "maps" / ROUTE_BUNDLE / "map.json").read_text(encoding="utf-8"))
-    assert doc["stats"]["taps"] == 4 and "한도" in doc["stop_reason"] and doc["stats"]["pending"] > 0
+    assert doc["stats"]["taps"] + doc["stats"]["scrolls"] == 4
+    assert "한도" in doc["stop_reason"] and doc["stats"]["pending"] > 0
     assert "아직 안 눌러 봄" in r.stdout

@@ -243,7 +243,7 @@ class App:
         defaults = explore.Options()
         limits = {}
         for key, low, high in (("max_screens", 1, 200), ("max_depth", 1, 20), ("max_actions", 1, 2000),
-                               ("max_minutes", 0.1, 120)):
+                               ("max_minutes", 0.1, 120), ("max_scrolls", 0, 50)):
             value = body.get(key, getattr(defaults, key))
             if isinstance(value, bool) or not isinstance(value, (int, float)) or not low <= value <= high:
                 raise SimapError(f"{key}는 {low}~{high} 사이의 숫자여야 합니다")
@@ -261,7 +261,9 @@ class App:
             elif event["kind"] == "tap":
                 job["taps"] += 1
                 job["last"] = f"{event['screen']}에서 누름: {event['label']}"
-            else:
+            elif event["kind"] == "scroll":
+                job["last"] = f"{event['id']} {event['title']}: 아래로 내려 보는 중"
+            elif event["kind"] == "permission":
                 job["last"] = f"권한 요청을 거절함: {event['text']}"
 
         def work():

@@ -89,7 +89,8 @@ def test_한도를_넘기고_멈추기를_요청할_수_있다(client):
     assert client.post("/api/explore/stop").status == 400
     client.post("/api/explore", {"app": "dev.fake.app", "confirmed": True, "max_actions": 1})
     data = wait_done(client)
-    assert data["maps"][0]["stats"]["taps"] == 1 and "한도" in data["maps"][0]["stop_reason"]
+    stats = data["maps"][0]["stats"]
+    assert stats["taps"] + stats["scrolls"] == 1 and "한도" in data["maps"][0]["stop_reason"]
 
 
 def test_탐색_중에는_기기가_잠기고_두_번째_탐색은_거절한다(client, monkeypatch):
