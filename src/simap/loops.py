@@ -213,7 +213,7 @@ class Workspace:
     def save_loop(self, loop: Loop, *, replace: bool = True) -> None:
         loops = self.loops()
         if loop.name in loops and not replace:
-            raise SimapError(f"'{loop.name}' 루프가 이미 있습니다. 다른 이름을 쓰거나 edit으로 고치세요")
+            raise SimapError(f"'{loop.name}' 루프가 이미 있습니다. 다른 이름을 쓰거나, 있는 루프를 고치려면 ‘수정’(명령줄은 loop edit)을 쓰세요")
         self.load_flow(loop.flow)  # 없는 플로우를 가리키는 루프는 저장하지 않는다
         loops[loop.name] = loop
         self._write_loops(loops)

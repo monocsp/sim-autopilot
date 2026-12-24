@@ -54,8 +54,10 @@ header h1 { font-size: 17px; letter-spacing: -.01em; }
 nav { display: flex; gap: 4px; }
 nav button { border-color: transparent; background: transparent; }
 nav button[aria-current=page] { background: var(--accent-soft); color: var(--accent); font-weight: 600; }
-#banner { padding: 8px 20px; background: var(--warn-soft); color: var(--warn); border-bottom: 1px solid var(--line);
+#banner { position: sticky; top: 0; z-index: 5; padding: 8px 20px; background: var(--warn-soft); color: var(--warn); border-bottom: 1px solid var(--line);
   display: flex; gap: 12px; align-items: center; flex-wrap: wrap; }
+#locked { position: sticky; top: 0; z-index: 6; padding: 10px 20px; background: var(--bad-soft); color: var(--bad); border-bottom: 1px solid var(--line); display: flex; gap: 12px; align-items: center; flex-wrap: wrap; }
+#locked span { flex: 1 1 420px; }
 #banner button { min-height: 28px; padding: 2px 10px; color: inherit; border-color: currentColor; background: transparent; }
 
 main { padding: 20px; max-width: 1240px; margin: 0 auto; }
@@ -125,6 +127,14 @@ ol.steps .text:hover { text-decoration: underline; }
 .editor input, .editor select { width: 100%; }
 .empty-steps { border: 1px dashed var(--field); border-radius: 6px; padding: 18px; color: var(--muted); }
 .result { margin-top: 12px; padding: 8px 10px; border-radius: 6px; }
+.result .acts { display: flex; gap: 6px; flex-wrap: wrap; margin-top: 8px; align-items: center; }
+.result .acts span { color: var(--text); }
+#flow-name-error { min-height: 1.5em; margin: 2px 0 0; }
+#flow-name-error[hidden] { display: block; visibility: hidden; }
+.empty-steps ol { margin: 8px 0 0; padding-left: 20px; }
+.empty-steps li { margin: 4px 0; }
+.failshot { display: block; margin-top: 8px; max-height: 460px; border: 1px solid var(--line); border-radius: 12px; }
+.idtag { color: var(--muted); font-size: 0.85em; }
 .result.ok { background: var(--ok-soft); color: var(--ok); }
 .result.fail { background: var(--bad-soft); color: var(--bad); }
 .result.info { background: var(--accent-soft); color: var(--accent); }
@@ -156,8 +166,11 @@ li.ok .block { border-color: var(--ok) var(--ok) var(--ok) var(--k); }
 li.fail .block { border-color: var(--bad) var(--bad) var(--bad) var(--k); background: var(--bad-soft); }
 li.running .block { background: var(--accent-soft); }
 li.dragging { opacity: .4; }
-li.over-before .block { box-shadow: 0 -3px 0 var(--accent); }
-li.over-after .block { box-shadow: 0 3px 0 var(--accent); }
+ol.blocks li[draggable] { cursor: grab; }
+ol.blocks li[draggable] .block { user-select: none; -webkit-user-select: none; }
+li.over-before .block, li.over-after .block { transition: box-shadow .08s; }
+li.over-before .block { box-shadow: 0 -5px 0 var(--accent); }
+li.over-after .block { box-shadow: 0 5px 0 var(--accent); }
 
 .route { display: grid; grid-template-columns: minmax(200px, 250px) minmax(220px, 1fr) minmax(300px, 1.3fr); gap: 16px;
   align-items: start; margin-top: 16px; }
@@ -255,7 +268,8 @@ details .body { display: grid; gap: 12px; margin-top: 10px; }
   <label for="device" style="margin:0">시뮬레이터</label>
   <select id="device" name="device" autocomplete="off"></select>
 </header>
-<div id="banner" hidden><span id="banner-text" role="status"></span><button id="banner-go" hidden>실행 보기</button></div>
+<div id="banner" hidden><span id="banner-text" role="status"></span><button id="banner-go" hidden>실행 보기</button><button id="banner-stop" hidden>지금 멈추기</button></div>
+<div id="locked" role="alert" hidden><span><b>시뮬레이터 입력이 잠겼습니다.</b> 앞선 조작이 도중에 끊겨서, 손가락이 눌린 채 남았을 수 있어 안전하게 멈춘 상태입니다. 시뮬레이터 화면이 멀쩡한지 본 뒤 풀어 주세요. 자꾸 생기면 시뮬레이터를 껐다 켜면 낫습니다.</span><button id="unlock">화면을 확인했습니다. 잠금 풀기</button></div>
 
 <main>
   <section id="view-build" class="build">
@@ -273,7 +287,7 @@ details .body { display: grid; gap: 12px; margin-top: 10px; }
         </div>
         <div class="popover" id="popover" hidden></div>
       </div>
-      <p class="hint small muted">요소를 누르면 동작을 고릅니다. 화면을 끌면 스와이프합니다.</p>
+      <p class="hint small muted">실제 기기 화면입니다. 버튼을 누르면 할 동작을 고르고, 화면을 끌면 스와이프합니다.</p>
       <div class="tools">
         <div class="row" role="group" aria-label="스와이프와 버튼">
           <button data-swipe="up" aria-label="위로 스와이프">↑</button>
@@ -297,7 +311,7 @@ details .body { display: grid; gap: 12px; margin-top: 10px; }
           <select id="flow-pick" name="flow-pick" autocomplete="off"></select>
         </div>
         <div>
-          <label for="flow-name">이름 (저장할 때 필요)</label>
+          <label for="flow-name">이름</label>
           <input type="text" id="flow-name" name="flow-name" autocomplete="off" placeholder="예: 새로고침" maxlength="60" aria-describedby="flow-name-error">
           <p id="flow-name-error" class="error small" role="alert" hidden></p>
         </div>
@@ -305,7 +319,7 @@ details .body { display: grid; gap: 12px; margin-top: 10px; }
           <label for="flow-app">앱</label>
           <div class="row">
             <select id="flow-app" name="flow-app" autocomplete="off" class="grow"></select>
-            <button id="add-launch">앱 실행 스텝 추가</button>
+            <button id="add-launch" title="앱을 껐다 켜는 스텝을 1번에 넣습니다. 매번 같은 화면에서 시작하게 됩니다">앱 실행을 맨 앞에 추가</button>
           </div>
         </div>
       </div>
@@ -318,17 +332,23 @@ details .body { display: grid; gap: 12px; margin-top: 10px; }
       <ol class="steps" id="steps"></ol>
       <div id="flow-blocks" hidden></div>
       <div class="empty-steps" id="steps-empty">
-        아직 스텝이 없습니다. 왼쪽 화면에서 요소를 누르면 여기에 순서대로 쌓입니다.
+        <b>아직 스텝(자동으로 할 동작)이 없습니다.</b>
+        <ol><li>위에서 <b>앱</b>을 고르고 ‘앱 실행을 맨 앞에 추가’를 누릅니다.</li>
+        <li>왼쪽 휴대폰 화면에서 버튼을 누르면 여기에 순서대로 쌓입니다.</li>
+        <li>‘전체 실행해 보기’로 확인하고 저장합니다.</li></ol>
       </div>
       <div class="row" style="margin-top:10px">
         <button class="quiet" id="add-sleep">+ 1초 쉬기</button>
         <button class="quiet" id="add-shot">+ 스크린샷 찍기</button>
         <button class="quiet" id="add-scroll" title="화면 아래쪽에 있는 요소가 보일 때까지 내립니다">+ 스크롤해서 찾기</button>
+        <span class="grow"></span>
+        <button class="quiet" id="flow-undo" disabled title="방금 바꾼 것을 되돌립니다 (⌘Z / Ctrl+Z)">↩&#xFE0E; 되돌리기</button>
       </div>
+      <div class="result info" id="flow-nolaunch" hidden><span>1번이 ‘앱 실행’이 아니어서, 실행하면 <b>지금 기기에 떠 있는 화면</b>에서 시작합니다. 화면이 다르면 실패합니다.</span> <button type="button" id="fix-launch">앱 실행을 맨 앞에 넣기</button></div>
       <div class="result" id="flow-result" role="status" hidden></div>
 
       <div class="footer row">
-        <button id="run-flow">처음부터 실행해 보기</button>
+        <button id="run-flow" title="1번 스텝부터 끝까지 지금 기기에서 실행합니다">전체 실행해 보기</button>
         <button id="stop-flow" hidden>멈추기</button>
         <span class="grow"></span>
         <button id="delete-flow" class="quiet danger" hidden>플로우 삭제</button>
@@ -347,7 +367,7 @@ details .body { display: grid; gap: 12px; margin-top: 10px; }
   </section>
   <section id="view-map" hidden>
     <div class="loops-head"><h2>화면 지도</h2></div>
-    <p class="muted">앱의 버튼을 하나씩 눌러 보며 어떤 화면이 있고 무엇을 누르면 어디로 가는지 기록합니다. 지도에서 화면을 고르면 거기까지 가는 플로우를 만듭니다.</p>
+    <p class="muted">앱의 버튼을 하나씩 눌러 보며 어떤 화면이 있고 무엇을 누르면 어디로 가는지 기록합니다. 화면이 스무 개쯤인 앱은 5~10분 걸립니다. 지도가 생기면 ‘흐름도와 순서 짜기’에서 그림으로 보고 자동화를 만들 수 있습니다.</p>
     <div class="map-start">
       <div>
         <label for="map-app">앱</label>
@@ -357,6 +377,7 @@ details .body { display: grid; gap: 12px; margin-top: 10px; }
     </div>
     <div id="map-progress" role="status" hidden><span id="map-progress-text"></span><button id="map-stop">멈추기</button></div>
     <p id="map-error" class="error" hidden></p>
+    <p id="map-old" class="muted small" hidden>아래는 지금 만들고 있거나 지난번에 만든 지도입니다. 탐색이 끝나면 새 지도로 바뀝니다.</p>
     <div id="map-summary"></div>
     <div class="seg viewpick" id="map-mode" role="radiogroup" aria-label="지도를 보는 방식" style="margin:0 0 12px" hidden>
       <label><input type="radio" name="mapmode" value="cards" checked>화면 목록</label>
@@ -373,25 +394,27 @@ details .body { display: grid; gap: 12px; margin-top: 10px; }
         <div>
           <div class="phone" id="route-phone"><img id="route-shot" alt=""><div id="route-spots"></div></div>
           <div class="row shot-tabs" id="route-shot-tabs"></div>
-          <p class="hint small muted">파란 테두리의 버튼을 누르면 순서에 들어가고, 그 버튼이 가는 화면으로 넘어갑니다.</p>
+          <p class="hint small muted">탐색 때 찍어 둔 그림입니다. 실제 기기는 움직이지 않습니다. 파란 테두리의 버튼을 누르면 순서에 들어가고, 그 버튼이 가는 화면으로 넘어갑니다.</p>
         </div>
         <div class="panel">
-          <h2 id="route-here">지금 화면</h2>
+          <h2 id="route-here">순서의 끝에서 보이는 화면</h2>
           <ul class="picks" id="route-picks"></ul>
         </div>
         <div class="panel">
           <h2>내 순서 <span class="muted small" id="route-count"></span></h2>
-          <ol class="blocks" id="route-blocks"></ol>
-          <div class="row" style="margin-top:10px" role="group" aria-label="끼워 넣을 블록">
+          <div class="row" style="margin-bottom:10px" role="group" aria-label="끼워 넣을 블록">
             <button class="quiet" data-route-add="sleep">+ 1초 쉬기</button>
             <button class="quiet" data-route-add="screenshot">+ 스크린샷</button>
             <button class="quiet" data-route-add="up">+ 위로 스와이프</button>
             <button class="quiet" data-route-add="down">+ 아래로 스와이프</button>
             <span class="grow"></span>
+            <button class="quiet" id="route-undo" disabled title="방금 바꾼 것을 되돌립니다 (⌘Z / Ctrl+Z)">↩&#xFE0E; 되돌리기</button>
             <button class="quiet danger" id="route-clear">모두 지우기</button>
           </div>
+          <p class="small muted" style="margin:0 0 8px">쉬기·스크린샷은 맨 아래에 붙습니다. 블록을 끌거나 ↑ ↓로 자리를 옮기세요.</p>
+          <ol class="blocks" id="route-blocks"></ol>
           <div id="route-warn"></div>
-          <details id="route-preview" style="margin-top:10px"><summary>만들어질 스텝 보기</summary><ol class="small" id="route-steps"></ol></details>
+          <details id="route-preview" style="margin-top:10px"><summary>만들어질 스텝 보기</summary><p class="small muted" style="margin:4px 0">누른 뒤 다음 화면이 뜰 때까지 기다리는 스텝이 자동으로 들어가서 블록보다 많습니다.</p><ol class="small" id="route-steps"></ol></details>
           <div class="footer row">
             <input type="text" id="route-name" name="route-name" class="grow" autocomplete="off" maxlength="60" placeholder="플로우 이름" aria-label="저장할 플로우 이름">
             <button class="primary" id="route-save">플로우로 저장</button>
@@ -579,7 +602,7 @@ const S = {
   state: null, view: "build", screen: null, acting: false,
   flow: { name: "", original: null, app: "", steps: [], labels: [], tags: [], dirty: false },
   stepStatus: {}, editingStep: null, testRun: null, picked: null, pickedByKey: false, focusEl: 0,
-  openLogs: {}, logs: {}, editing: null, nameTouched: false, targets: [],
+  openLogs: {}, openShots: {}, logs: {}, editing: null, nameTouched: false, targets: [],
 };
 
 // 공통 상태
@@ -605,8 +628,13 @@ function renderHeader() {
     );
     dev.value = st.device || "";
   }
+  const liveLoop = st.loops.find((l) => l.run && ACTIVE.includes(l.run.status) && l.name === st.busy);
+  const count = liveLoop ? ` (${liveLoop.run.ok + liveLoop.run.failed}${liveLoop.run.times ? "/" + liveLoop.run.times : ""}회 끝남)` : "";
   const text = st.loops_error ? st.loops_error
-    : st.busy ? `‘${st.busy}’ 실행 중입니다. 끝나거나 멈출 때까지 이 기기는 직접 조작할 수 없습니다.` : "";
+    : st.busy ? `‘${st.busy}’ 실행 중입니다${count}. 끝나거나 멈출 때까지 이 기기는 직접 조작할 수 없습니다.` : "";
+  $("banner-stop").hidden = !liveLoop || liveLoop.run.stop_requested === "now";
+  $("banner-stop").onclick = () => stopRun(liveLoop.run, "now");
+  $("locked").hidden = !st.input_locked;
   $("banner").hidden = !text;
   if ($("banner-text").textContent !== text) $("banner-text").textContent = text;
   $("banner-go").hidden = !st.busy || S.view === "loops";
@@ -618,6 +646,9 @@ function renderHeader() {
   }
 }
 $("banner-go").onclick = () => show("loops");
+$("unlock").onclick = () => busy($("unlock"), "푸는 중…", async () => {
+  try { await api("POST", "input/unlock", { checked: true }); await refreshState(); toast("잠금을 풀었습니다. 하던 일을 다시 해 보세요"); } catch (e) { fail(e); }
+});
 $("device").addEventListener("change", async (e) => {
   if (!e.target.value) return;
   toast("시뮬레이터를 준비하는 중… 꺼져 있었다면 1분쯤 걸립니다", false, true);
@@ -625,6 +656,7 @@ $("device").addEventListener("change", async (e) => {
   catch (err) { fail(err); }
 });
 function show(view, fromHash) {
+  if (S.view !== view) hideToast();
   S.view = view;
   $("view-build").hidden = view !== "build";
   $("view-loops").hidden = view !== "loops";
@@ -734,7 +766,7 @@ function openPopover(el, others) {
     h("p", { class: "small muted" }, el.selector_text),
     notes[el.stability] && h("p", { class: "note" }, notes[el.stability]),
     h("div", { class: "actions" },
-      act("탭", { do: "tap", ...target }, true),
+      act("누르기", { do: "tap", ...target }, true),
       act("길게 누르기", { do: "long_press", ...target, seconds: 1 }),
       el.stability !== "point" && act("나타날 때까지 대기", { do: "wait_visible", ...target }),
       el.stability !== "point" && act("사라질 때까지 대기 (스텝만 추가)", { do: "wait_gone", ...target, _dry: true }),
@@ -826,6 +858,7 @@ const KIND = { launch: ["app", "앱"], terminate: ["app", "앱"], tap: ["act", "
 let dragFrom = null;
 function blockList(list, items, opts) {
   const n = items.length, key = opts.key;
+  function clearMarks() { list.querySelectorAll(":scope > li").forEach((li) => li.classList.remove("over-before", "over-after")); }
   list.replaceChildren(...[
     opts.start && h("li", {}, h("div", { class: "block cap" }, opts.start)),
     ...items.map((it, i) => {
@@ -834,25 +867,43 @@ function blockList(list, items, opts) {
           h("span", { class: "grip", "aria-hidden": "true", title: "끌어서 순서 바꾸기" }, "⋮⋮"),
           h("span", { class: "chip" }, it.chip),
           h("div", { class: "body" },
-            opts.open ? h("button", { type: "button", class: "text", "data-key": `${key}-${i}-text`, title: "눌러서 이 스텝의 내용 고치기", onclick: () => opts.open(i) }, `${i + 1}. ${it.text}`)
-              : h("div", {}, `${i + 1}. ${it.text}`),
+            opts.open ? h("button", { type: "button", class: "text", "data-key": `${key}-${i}-text`, title: "눌러서 이 스텝의 내용 고치기", onclick: () => opts.open(i) }, `${i + 1}. `, nice(it.text))
+              : h("div", {}, `${i + 1}. `, nice(it.text)),
             it.sub && h("div", { class: "sub" }, it.sub),
             it.branch && h("div", { class: "branch" }, it.branch)),
           h("button", { type: "button", class: "quiet", "data-key": `${key}-${i}-up`, disabled: i === 0, "aria-label": `${i + 1}번 블록 위로`, onclick: () => opts.move(i, i - 1, "up") }, "↑"),
           h("button", { type: "button", class: "quiet", "data-key": `${key}-${i}-down`, disabled: i === n - 1, "aria-label": `${i + 1}번 블록 아래로`, onclick: () => opts.move(i, i + 1, "down") }, "↓"),
           h("button", { type: "button", class: "quiet danger", "data-key": `${key}-${i}-del`, "aria-label": `${i + 1}번 블록 삭제`, onclick: () => opts.remove(i) }, "✕")));
-      const clear = () => li.classList.remove("over-before", "over-after");
+      li.dataset.i = i;
       li.addEventListener("dragstart", (e) => { dragFrom = { key, i }; li.classList.add("dragging"); e.dataTransfer.effectAllowed = "move"; e.dataTransfer.setData("text/plain", String(i)); });
-      li.addEventListener("dragend", () => { dragFrom = null; li.classList.remove("dragging"); });
-      li.addEventListener("dragover", (e) => {
-        if (!dragFrom || dragFrom.key !== key || dragFrom.i === i) return;
-        e.preventDefault(); clear(); li.classList.add(dragFrom.i < i ? "over-after" : "over-before");
-      });
-      li.addEventListener("dragleave", clear);
-      li.addEventListener("drop", (e) => { e.preventDefault(); clear(); if (dragFrom && dragFrom.key === key && dragFrom.i !== i) opts.move(dragFrom.i, i); });
+      li.addEventListener("dragend", () => { dragFrom = null; li.classList.remove("dragging"); clearMarks(); });
       return li;
     }),
     opts.end && h("li", {}, h("div", { class: "block cap" }, opts.end))].filter(Boolean));
+  // 놓일 자리는 마우스 높이로 정한다. 블록 위든 블록 사이 틈이든 같다
+  const rows = () => [...list.querySelectorAll(":scope > li[data-i]")];
+  const slot = (y) => rows().filter((li) => { const r = li.getBoundingClientRect(); return y > r.top + r.height / 2; }).length;
+  // 블록 위에 놓으면 그 블록 자리로, 틈에 놓으면 그 틈으로 간다
+  const where = (y) => {
+    const all = rows(), from = dragFrom.i;
+    const on = all.findIndex((li) => { const r = li.getBoundingClientRect(); return y >= r.top && y <= r.bottom; });
+    if (on >= 0) return on === from ? null : { to: on, mark: [on, from < on ? "over-after" : "over-before"] };
+    const at = slot(y), to = at > from ? at - 1 : at;
+    return to === from ? null : { to, mark: at < all.length ? [at, "over-before"] : [all.length - 1, "over-after"] };
+  };
+  list.ondragover = (e) => {
+    if (!dragFrom || dragFrom.key !== key) return;
+    e.preventDefault(); clearMarks();
+    const w = where(e.clientY);
+    if (w) rows()[w.mark[0]].classList.add(w.mark[1]);
+  };
+  list.ondragleave = (e) => { if (!list.contains(e.relatedTarget)) clearMarks(); };
+  list.ondrop = (e) => {
+    if (!dragFrom || dragFrom.key !== key) return;
+    e.preventDefault(); clearMarks();
+    const w = where(e.clientY);
+    if (w) opts.move(dragFrom.i, w.to);
+  };
 }
 function moveItem(arr, from, to) { const [x] = arr.splice(from, 1); arr.splice(to, 0, x); }
 function flowBlocks(focus) {
@@ -870,7 +921,7 @@ function flowBlocks(focus) {
     open: (i) => { document.querySelector("input[name=fview][value=list]").checked = true; S.editingStep = i; renderFlow(`step-${i}-text`); },
     move: (from, to, dir) => {
       for (const arr of [f.steps, f.labels, f.tags]) moveItem(arr, from, to);
-      f.dirty = true; S.stepStatus = {}; S.editingStep = null;
+      f.dirty = true; S.stepStatus = {}; S.editingStep = null; setResult();
       renderFlow(dir ? `fb-${to}-${(dir === "up" && to === 0) ? "down" : (dir === "down" && to === f.steps.length - 1) ? "up" : dir}` : `fb-${to}-text`);
     },
     remove: (i) => removeStep(i),
@@ -882,25 +933,68 @@ document.querySelectorAll("input[name=fview]").forEach((r) => r.addEventListener
 
 function addStep(res) {
   S.flow.steps.push(res.step); S.flow.labels.push(res.label); S.flow.tags.push(res.stability || null);
-  S.flow.dirty = true; S.stepStatus = {}; S.editingStep = null;
+  S.flow.dirty = true; S.stepStatus = {}; S.editingStep = null; setResult();
   renderFlow();
   (flowView() === "blocks" ? $("flow-blocks") : $("steps")).lastElementChild?.scrollIntoView({ block: "nearest" });
 }
 async function addDry(step) {
-  try { addStep(await api("POST", "act", { step, dry: true })); } catch (e) { fail(e); }
+  try { addStep(await api("POST", "act", { step, app: S.flow.app, dry: true })); } catch (e) { fail(e); }
 }
+$("flow-undo").onclick = () => { flowHist.undo(); };
 $("add-sleep").onclick = () => addDry({ do: "sleep", seconds: 1 });
 $("add-shot").onclick = () => addDry({ do: "screenshot" });
 $("add-scroll").onclick = async () => {
   await addDry({ do: "scroll_to", target: { label: "찾을 요소" } });
   document.querySelector("input[name=fview][value=list]").checked = true;
   S.editingStep = S.flow.steps.length - 1; renderFlow(`step-${S.editingStep}-text`);
-  toast("‘요소’ 칸에 찾을 요소의 라벨이나 id=값을 적으세요");
+  toast("‘찾을 요소’ 칸에 화면에 보이는 글자를 적으세요. 예: 오픈소스 라이선스");
 };
-$("add-launch").onclick = () => {
+const needsLaunch = () => S.flow.steps.length > 0 && S.flow.steps[0].do !== "launch";
+function launchToFront() {
+  const f = S.flow, last = f.steps.length - 1;
+  if (last > 0) for (const arr of [f.steps, f.labels, f.tags]) moveItem(arr, last, 0);
+  renderFlow("step-0-text");
+}
+$("add-launch").onclick = async () => {
   if (!S.flow.app) { $("flow-app").focus(); return toast("먼저 앱을 고르세요", true); }
-  perform({ do: "launch" });
+  if (!recording()) return perform({ do: "launch" });
+  const n = S.flow.steps.length;
+  if (await perform({ do: "launch" }) && S.flow.steps.length === n + 1) { launchToFront(); if (n) toast("앱 실행을 1번에 넣었습니다"); }
 };
+$("fix-launch").onclick = async () => {
+  if (!S.flow.app) { $("flow-app").focus(); return toast("먼저 위에서 앱을 고르세요", true); }
+  const n = S.flow.steps.length;
+  await addDry({ do: "launch" });
+  if (S.flow.steps.length === n + 1) { launchToFront(); toast("앱 실행을 1번에 넣었습니다"); }
+};
+const WORD_KO = { ...TYPE_KO, Button: "버튼", StaticText: "글자", TextField: "입력 칸", SecureTextField: "비밀번호 칸", RadioButton: "탭 버튼", Image: "그림", SearchField: "검색 칸", TextView: "글 상자", Toggle: "스위치" };
+function nice(label) {
+  const out = [];
+  label.split(/(#[^\s,)]+|\b[A-Z][A-Za-z]+\b)/).forEach((part, i) => {
+    if (i % 2 === 0) { if (part) out.push(part); }
+    else if (part[0] === "#") out.push(h("span", { class: "idtag", title: "앱 안에서 이 요소를 가리키는 이름(접근성 ID)" }, part));
+    else out.push(WORD_KO[part] || part);
+  });
+  return out;
+}
+function makeHistory(read, write) {
+  let last = null; const past = [];
+  return {
+    track() { const now = JSON.stringify(read()); if (last !== null && now !== last) { past.push(last); if (past.length > 50) past.shift(); } last = now; return past.length; },
+    reset() { past.length = 0; last = JSON.stringify(read()); },
+    undo() { if (!past.length) return false; last = past.pop(); write(JSON.parse(last)); return true; },
+    get size() { return past.length; },
+  };
+}
+const flowHist = makeHistory(() => [S.flow.steps, S.flow.labels, S.flow.tags], ([steps, labels, tags]) => {
+  Object.assign(S.flow, { steps, labels, tags, dirty: true }); S.stepStatus = {}; S.editingStep = null; setResult(); hideToast(); renderFlow();
+});
+function typingNow() { const a = document.activeElement; return !!a && (/^(INPUT|TEXTAREA|SELECT)$/.test(a.tagName) || a.isContentEditable); }
+document.addEventListener("keydown", (e) => {
+  if (!(e.metaKey || e.ctrlKey) || e.shiftKey || e.key.toLowerCase() !== "z" || typingNow() || document.querySelector("dialog[open]")) return;
+  if (S.view === "build" && flowHist.undo()) { e.preventDefault(); toast("되돌렸습니다"); }
+  else if (S.view === "map" && mapMode() === "route" && routeHist.undo()) { e.preventDefault(); toast("되돌렸습니다"); }
+});
 function focusKey(key) { if (key) document.querySelector(`[data-key="${key}"]`)?.focus(); }
 function renderFlow(focus) {
   const f = S.flow, list = $("steps");
@@ -917,7 +1011,7 @@ function renderFlow(focus) {
       h("div", { class: "line" },
         h("span", { class: "num", "aria-label": m ? `${i + 1}번 ${m[1]}` : `${i + 1}번` }, m ? `${i + 1} ${m[0]}` : String(i + 1)),
         h("button", { class: "text", "data-key": `step-${i}-text`, "aria-expanded": String(S.editingStep === i),
-          title: "눌러서 이 스텝의 내용 고치기", onclick: () => { S.editingStep = S.editingStep === i ? null : i; renderFlow(`step-${i}-text`); } }, f.labels[i]),
+          title: "눌러서 이 스텝의 내용 고치기", onclick: () => { S.editingStep = S.editingStep === i ? null : i; renderFlow(`step-${i}-text`); } }, nice(f.labels[i])),
         tagText[f.tags[i]] && h("span", { class: "tag" }, tagText[f.tags[i]]),
         h("button", { class: "quiet", "data-key": `step-${i}-run`, title: "이 스텝만 실행", "aria-label": `${i + 1}번 스텝만 실행`, onclick: () => runOne(i) }, "▶\uFE0E"),
         h("button", { class: "quiet", "data-key": `step-${i}-up`, disabled: i === 0, "aria-label": `${i + 1}번 스텝 위로`, onclick: () => move(i, -1) }, "↑"),
@@ -936,17 +1030,28 @@ function renderFlow(focus) {
   $("loop-flow").disabled = !f.steps.length;
   $("delete-flow").hidden = !f.original;
   $("run-flow").disabled = !f.steps.length || !!S.testRun;
+  $("flow-nolaunch").hidden = !needsLaunch() || !!S.testRun;
+  $("flow-undo").disabled = !flowHist.track();
   focusKey(focus);
 }
 
 // 스텝 내용 고치기. 셀렉터는 `id=값`이나 `label=값,nth=2` 형태, 또는 라벨 글자 그대로 적는다
 function selToText(sel) {
   const keys = Object.keys(sel);
+  if (keys.length === 1 && keys[0] === "id" && !/\s/.test(sel.id)) return "#" + sel.id;
   if (keys.length === 1 && keys[0] === "label" && !/[=,]/.test(sel.label)) return sel.label;
   return keys.map((k) => `${k}=${k === "point" ? sel[k].join(" ") : sel[k]}`).join(",");
 }
 function textToSel(text) {
   text = text.trim();
+  const quoted = text.match(/^(?:#(\S+)\s*)?(?:[“"]([^”"]+)[”"])?\s*([A-Z][A-Za-z]+)?$/);
+  if (quoted && (quoted[1] || quoted[2]) && (text[0] === "#" || /^[“"]/.test(text))) {
+    const sel = {};
+    if (quoted[1]) sel.id = quoted[1];
+    if (quoted[2]) sel.label = quoted[2];
+    if (quoted[3]) sel.type = quoted[3];
+    return sel;
+  }
   const KEYS = ["id", "label", "label_contains", "value", "type", "nth", "point"];
   const parts = text.split(",").map((p) => { const i = p.indexOf("="); return i < 0 ? null : [p.slice(0, i).trim(), p.slice(i + 1).trim()]; });
   if (!parts.every((p) => p && KEYS.includes(p[0]))) return text;  // 라벨
@@ -966,7 +1071,7 @@ function stepEditor(step, i) {
   const rows = [];
   const kind = step.do;
   if (step.target) {
-    rows.push(pair("target", "요소", text("target", selToText(step.target), "라벨, 또는 id=값")));
+    rows.push(pair("target", "찾을 요소", text("target", selToText(step.target), "화면에 보이는 글자, 또는 #아이디")));
     if (!step.target.point) rows.push(pair("note", "요소 이름(메모)", text("note", step.note, "화면에 보일 이름")));
     if (kind === "scroll_to") rows.push(pair("max", "내리는 횟수 한도", num("max", step.max, "기본 10")));
     else rows.push(pair("timeout", "기다리는 시간(초)", num("timeout", step.timeout, step.optional ? "기본 2" : "기본 10")));
@@ -1016,7 +1121,7 @@ function stepEditor(step, i) {
     try {
       const res = await api("POST", "act", { step: next, dry: true });
       S.flow.steps[i] = res.step; S.flow.labels[i] = res.label; S.flow.tags[i] = res.stability === "stable" || res.stability === "label" ? null : (res.stability || null);
-      S.flow.dirty = true; S.stepStatus = {}; S.editingStep = null; err.hidden = true;
+      S.flow.dirty = true; S.stepStatus = {}; S.editingStep = null; setResult(); err.hidden = true;
       renderFlow(`step-${i}-text`);
     } catch (e) { err.textContent = e.message; err.hidden = false; }
   };
@@ -1026,13 +1131,21 @@ function stepEditor(step, i) {
     h("div", { class: "row" },
       h("button", { type: "submit", class: "primary" }, "적용"),
       h("button", { type: "button", onclick: () => { S.editingStep = null; renderFlow(`step-${i}-text`); } }, "취소"),
+      kind === "scroll_to" && h("button", { type: "button", title: "찾은 요소를 누르는 스텝을 바로 아래에 넣습니다", onclick: async () => {
+        try {
+          const res = await api("POST", "act", { step: { do: "tap", target: textToSel(val("target") || ""), ...(val("note") ? { note: val("note") } : {}) }, dry: true });
+          await apply();
+          const f = S.flow; f.steps.splice(i + 1, 0, res.step); f.labels.splice(i + 1, 0, res.label); f.tags.splice(i + 1, 0, null);
+          f.dirty = true; renderFlow(`step-${i + 1}-text`); toast("찾은 뒤 누르는 스텝을 바로 아래에 넣었습니다");
+        } catch (e) { err.textContent = e.message; err.hidden = false; }
+      } }, "적용하고, 찾은 뒤 누르기도 추가"),
       h("span", { class: "small muted" }, "적용은 스텝만 고칩니다. 실행은 ▶\uFE0E를 누르세요.")));
 }
 
 function move(i, d) {
   const f = S.flow;
   for (const arr of [f.steps, f.labels, f.tags]) { const [x] = arr.splice(i, 1); arr.splice(i + d, 0, x); }
-  f.dirty = true; S.stepStatus = {}; S.editingStep = null;
+  f.dirty = true; S.stepStatus = {}; S.editingStep = null; setResult();
   const j = i + d, key = d < 0 ? (j === 0 ? "down" : "up") : (j === f.steps.length - 1 ? "up" : "down");
   renderFlow(`step-${j}-${key}`);  // 같은 스텝을 이어서 옮길 수 있게 포커스를 따라 보낸다
 }
@@ -1041,7 +1154,7 @@ function removeStep(i) {
   const f = S.flow;
   undo = { i, step: f.steps[i], label: f.labels[i], tag: f.tags[i] };
   for (const arr of [f.steps, f.labels, f.tags]) arr.splice(i, 1);
-  f.dirty = true; S.stepStatus = {}; S.editingStep = null;
+  f.dirty = true; S.stepStatus = {}; S.editingStep = null; setResult();
   renderFlow(f.steps.length ? `step-${Math.min(i, f.steps.length - 1)}-del` : null);
   const t = $("toast"); clearTimeout(toastTimer);
   t.className = ""; t.hidden = false;
@@ -1061,9 +1174,38 @@ async function runOne(i) {
   catch (e) { S.stepStatus = { [i]: "fail" }; fail(e); }
   finally { setActing(false); renderFlow(`step-${i}-run`); refreshScreen(); }
 }
-function setResult(kind, text) {
+function setResult(kind, text, ...extra) {
   const r = $("flow-result");
-  r.hidden = !text; r.className = "result " + (kind || ""); r.textContent = text || "";
+  r.hidden = !text; r.className = "result " + (kind || ""); r.replaceChildren(...(text ? [h("div", {}, nice(text)), ...extra.filter(Boolean)] : []));
+}
+async function retarget(i, target) {
+  try {
+    const res = await api("POST", "act", { step: { ...S.flow.steps[i], target }, dry: true });
+    S.flow.steps[i] = res.step; S.flow.labels[i] = res.label; S.flow.tags[i] = stabilityOf(res.step.target);
+    S.flow.dirty = true; S.stepStatus = {}; S.editingStep = null;
+    setResult("info", `${i + 1}번 스텝을 고쳤습니다. ‘전체 실행해 보기’로 다시 확인하세요.`); renderFlow(`step-${i}-text`);
+  } catch (e) { fail(e); }
+}
+// 실패 문구에서 할 일을 뽑아 단추로 내놓는다
+function failHelp(i, error) {
+  const step = S.flow.steps[i]; if (!step) return null;
+  const acts = [];
+  const cand = error.match(/후보: (.+?)(?: \(\d+초 기다림\))?$/);
+  if (cand && step.target) {
+    acts.push(h("span", {}, "어느 것인지 고르세요:"));
+    for (const c of cand[1].split(", ").slice(0, 4)) {
+      const sel = textToSel(c);
+      if (typeof sel === "object") acts.push(h("button", { type: "button", onclick: () => retarget(i, sel) }, nice(c)));
+    }
+  }
+  if (/화면에 없습니다/.test(error) && needsLaunch() && i === 0)
+    acts.push(h("span", {}, "앱이 다른 화면에 있었을 수 있습니다."), h("button", { type: "button", onclick: () => $("fix-launch").click() }, "앱 실행을 맨 앞에 넣기"));
+  else if (/화면에 없습니다/.test(error))
+    acts.push(h("span", {}, "왼쪽 화면이 실패한 순간입니다. 글자가 조금 다르지 않은지(띄어쓰기 등) 보세요."));
+  acts.push(h("button", { type: "button", onclick: () => {
+    document.querySelector("input[name=fview][value=list]").checked = true; S.editingStep = i; renderFlow(`ed-${i}-target`); document.getElementById(`ed-${i}-target`)?.focus();
+  } }, `${i + 1}번 스텝 고치기`));
+  return h("div", { class: "acts" }, acts);
 }
 function renderFlowPick() {
   const pick = $("flow-pick"), names = S.state.flows.map((f) => f.name);
@@ -1088,17 +1230,27 @@ async function openFlow(name) {
 }
 function newFlow() {
   S.flow = { name: "", original: null, app: S.flow.app, steps: [], labels: [], tags: [], dirty: false };
-  $("flow-name").value = ""; S.stepStatus = {}; S.editingStep = null; setResult(); nameError(); renderFlow(); renderFlowPick();
+  $("flow-name").value = ""; S.stepStatus = {}; S.editingStep = null; setResult(); nameError(); flowHist.reset(); renderFlow(); renderFlowPick();
 }
 function loadFlow(data) {
   S.flow = { name: data.name, original: data.name, app: data.app || "", steps: data.steps, labels: data.labels,
     tags: data.steps.map((s) => s.target ? stabilityOf(s.target) : null), dirty: false };
-  $("flow-name").value = data.name; setApp(S.flow.app); S.stepStatus = {}; S.editingStep = null; setResult(); nameError(); renderFlow(); renderFlowPick();
+  $("flow-name").value = data.name; setApp(S.flow.app); S.stepStatus = {}; S.editingStep = null; setResult(); nameError(); if (!S.keepHistory) flowHist.reset(); renderFlow(); renderFlowPick();
 }
 const stabilityOf = (t) => t.point ? "point" : t.nth ? "order" : null;
-function nameError(text) { const e = $("flow-name-error"); e.textContent = text || ""; e.hidden = !text; }
-$("flow-name").addEventListener("input", (e) => { S.flow.name = e.target.value.trim(); S.flow.dirty = true; nameError(); renderFlow(); });
-$("flow-app").addEventListener("change", (e) => { S.flow.app = e.target.value; S.flow.dirty = true; renderFlow(); });
+function nameError(text, hint) { const e = $("flow-name-error"); e.textContent = text || ""; e.hidden = !text; e.className = hint ? "small muted" : "error small"; }
+// 이름을 안 적었으면 내용으로 지어 준다. 그대로 Enter를 치면 저장된다
+function suggestName() {
+  const f = S.flow, taken = new Set(S.state.flows.map((x) => x.name));
+  const first = f.steps.find((x) => x.target && (x.note || x.target.label));
+  const base = ((first && (first.note || first.target.label)) || "새 플로우").replace(/[\\/:*?"<>|]/g, " ").trim().slice(0, 30) || "새 플로우";
+  let name = base;
+  for (let n = 2; taken.has(name); n++) name = `${base} ${n}`;
+  return name;
+}
+$("flow-name").addEventListener("input", (e) => { S.flow.name = e.target.value.trim(); S.flow.dirty = true; nameError(); hideToast(); renderFlow(); });
+$("flow-name").addEventListener("keydown", (e) => { if (e.key === "Enter" && !e.isComposing) { e.preventDefault(); $("save-flow").click(); } });
+$("flow-app").addEventListener("change", (e) => { S.flow.app = e.target.value; S.flow.dirty = true; hideToast(); renderFlow(); });
 function setApp(bundle) {
   const s = $("flow-app");
   if (bundle && ![...s.options].some((o) => o.value === bundle)) s.append(h("option", { value: bundle }, bundle));
@@ -1115,13 +1267,16 @@ async function loadApps() {
 }
 async function saveFlow() {
   const f = S.flow;
-  if (!f.name) { nameError("플로우 이름을 적으세요. 이 이름이 파일 이름이 됩니다."); $("flow-name").focus(); return false; }
   if (!f.steps.length) { toast("스텝이 하나 이상 있어야 저장할 수 있습니다", true); return false; }
+  if (!f.name) {
+    const el = $("flow-name"); el.value = f.name = suggestName(); f.dirty = true; el.focus(); el.select();
+    nameError("이름을 지어 봤습니다. 이대로 좋으면 Enter, 아니면 고쳐 적으세요.", true); renderFlow(); return false;
+  }
   try {
     const original = f.original, renamed = original && original !== f.name;
     const data = await api("PUT", "flows/" + enc(f.name), { app: f.app, steps: f.steps, create: !original || renamed });
-    await refreshState(); loadFlow(data); hideToast();
-    setResult("ok", renamed ? `‘${data.name}’ 이름으로 새로 저장했습니다. 원래 플로우 ‘${original}’도 그대로 있습니다.` : `저장했습니다: flows/${data.name}.yaml`);
+    await refreshState(); S.keepHistory = true; loadFlow(data); S.keepHistory = false; hideToast();
+    setResult("ok", renamed ? `‘${data.name}’ 이름으로 새로 저장했습니다. 원래 플로우 ‘${original}’도 그대로 있습니다.` : `‘${data.name}’ 이름으로 저장했습니다`);
     return true;
   } catch (e) {
     if (/이름|이미 있습니다/.test(e.message)) { nameError(e.message); $("flow-name").focus(); } else fail(e);
@@ -1135,7 +1290,7 @@ $("loop-flow").onclick = () => busy($("loop-flow"), "여는 중…", async () =>
 }).then(() => renderFlow());
 $("delete-flow").onclick = async () => {
   const name = S.flow.original;
-  if (!await confirmDialog(`‘${name}’ 플로우를 삭제할까요?`, `flows/${name}.yaml 파일이 삭제됩니다. 되돌릴 수 없습니다.`, "플로우 삭제")) return;
+  if (!await confirmDialog(`‘${name}’ 플로우를 삭제할까요?`, "저장된 플로우가 삭제됩니다. 되돌릴 수 없습니다.", "플로우 삭제")) return;
   try { await api("DELETE", "flows/" + enc(name)); await refreshState(); newFlow(); toast("삭제했습니다"); } catch (e) { fail(e); }
 };
 
@@ -1157,7 +1312,7 @@ async function pollTestRun() {
     if (ev.kind === "step_start") S.stepStatus[ev.index] = "running";
     if (ev.kind === "step_ok") S.stepStatus[ev.index] = "ok";
     if (ev.kind === "step_skip") S.stepStatus[ev.index] = "skip";
-    if (ev.kind === "step_fail") { S.stepStatus[ev.index] = "fail"; t.error = `${ev.index + 1}번 스텝에서 멈췄습니다: ${ev.error}`; }
+    if (ev.kind === "step_fail") { S.stepStatus[ev.index] = "fail"; t.failed = ev.index; t.reason = ev.error; t.error = `${ev.index + 1}번 스텝에서 멈췄습니다: ${ev.error}`; }
   }
   const st = data.state;
   if (ACTIVE.includes(st.status)) { renderFlow(); refreshScreen(); setTimeout(pollTestRun, 500); return; }
@@ -1166,7 +1321,7 @@ async function pollTestRun() {
   else if (st.status === "done") setResult("ok", `끝까지 실행됐습니다 (스텝 ${S.flow.steps.length}개)`);
   else if (st.status === "exhausted") setResult("info", "끝까지 실행됐지만 끝내기 스텝은 성공하지 못했습니다. 루프에서는 다음 회차에 다시 시도합니다.");
   else if (st.status === "stopped") setResult("info", "멈췄습니다");
-  else setResult("fail", t.error || st.message || st.status_text);
+  else setResult("fail", t.error || st.message || st.status_text, t.failed != null && failHelp(t.failed, t.reason || ""));
   renderFlow(); refreshScreen(); refreshState();
 }
 
@@ -1207,7 +1362,8 @@ function renderLoops(force) {
   const focused = document.activeElement?.dataset?.key;
   const scroll = {};
   cards.querySelectorAll(".log").forEach((n) => { scroll[n.dataset.key] = [n.scrollTop, n.scrollTop + n.clientHeight >= n.scrollHeight - 4]; });
-  cards.replaceChildren(...st.loops.map(loopCard));
+  const isLive = (l) => (l.run && ACTIVE.includes(l.run.status) ? 0 : 1);
+  cards.replaceChildren(...[...st.loops].sort((a, b) => isLive(a) - isLive(b)).map(loopCard));
   cards.querySelectorAll(".log").forEach((n) => {
     const was = scroll[n.dataset.key];
     n.scrollTop = !was || was[1] ? n.scrollHeight : was[0];  // 처음 열 때와 맨 아래를 보고 있었을 때는 최신 줄을 따라간다
@@ -1223,7 +1379,7 @@ function loopCard(loop) {
   if (loop.schedule) {
     const next = loop.next_run ? `다음 실행 ${whenText(loop.next_run)}` : "더 실행할 예약이 없습니다";
     kids.push(h("p", { class: "booked small" }, h("span", { class: "pill" }, "예약"), ` ${loop.schedule_text} · ${next}`,
-      !S.state.scheduler && " · 스케줄러가 꺼져 있어 실행되지 않습니다"));
+      !S.state.scheduler ? " · 스케줄러가 꺼져 있어 실행되지 않습니다" : " · 이 화면을 띄운 프로그램(simap ui)이 켜져 있고 컴퓨터가 깨어 있을 때만 실행됩니다"));
     if (loop.schedule_note) kids.push(h("p", { class: "small muted" }, loop.schedule_note));
   }
   if (run) {
@@ -1233,14 +1389,14 @@ function loopCard(loop) {
       else if (run.resting) parts.push(`${run.iteration}회차 끝, 다음 회차까지 쉬는 중`);
       else parts.push(`${run.iteration}회차 진행 중`);
       parts.push(run.times ? `완료 ${done}/${run.times}회` : `완료 ${done}회`);
-      if (run.failed) parts.push(`실패 ${run.failed}`);
+      parts.push(`성공 ${run.ok} · 실패 ${run.failed}`);
       if (!run.resting && run.step_label) parts.push(`스텝 ${run.step_index + 1}/${run.step_total} ${run.step_label}`);
       parts.push(`경과 ${span(Date.now() / 1000 - run.started)}` + (run.max_minutes ? ` / 최대 ${run.max_minutes}분` : ""));
       if (run.stop_requested === "after") parts.push("이번 회차가 끝나면 멈춥니다");
       if (run.stop_requested === "now") parts.push("지금 멈추는 중");
     } else {
       parts.push(run.until || run.finished_by ? `${done}회 시도` + (run.times ? ` (최대 ${run.times}회)` : "") : run.times ? `${done}/${run.times}회 실행` : `${done}회 실행`);
-      if (run.failed) parts.push(`실패 ${run.failed}`);
+      parts.push(`성공 ${run.ok} · 실패 ${run.failed}`);
       parts.push(ago(run.ended || run.started));
     }
     // 막대는 끝난 회차의 비율이다. 조건 루프는 몇 번 만에 끝날지 모르므로 막대를 그리지 않는다
@@ -1252,9 +1408,11 @@ function loopCard(loop) {
     if (last) kids.push(h("div", { class: "failure" },
       h("p", {}, `${last.iteration}회차 ${last.step}번 스텝 ‘${last.label}’에서 실패했습니다. ${last.error}`),
       h("div", { class: "links" },
-        last.screenshot && h("a", { href: `/api/runs/${run.run_id}/file/${enc(last.screenshot)}`, target: "_blank", rel: "noopener" }, "실패한 순간의 화면"),
+        last.screenshot && h("button", { "data-key": k("shot"), "aria-expanded": String(!!S.openShots[loop.name]), onclick: () => { S.openShots[loop.name] = !S.openShots[loop.name]; renderLoops(true); } },
+          S.openShots[loop.name] ? "실패한 순간의 화면 닫기" : "실패한 순간의 화면 보기"),
         last.elements && h("a", { href: `/api/runs/${run.run_id}/file/${enc(last.elements)}`, target: "_blank", rel: "noopener" }, "그때의 화면 요소 목록"),
-        h("button", { "data-key": k("fix"), onclick: () => fixFlow(loop, last) }, "플로우 열어 고치기"))));
+        h("button", { "data-key": k("fix"), onclick: () => fixFlow(loop, last) }, "플로우 열어 고치기")),
+      last.screenshot && S.openShots[loop.name] && h("img", { class: "failshot", alt: "실패한 순간의 기기 화면", src: `/api/runs/${run.run_id}/file/${enc(last.screenshot)}` })));
     else if (run.status === "failed" || run.status === "crashed") kids.push(h("div", { class: "failure" }, run.message || run.status_text));
   }
   const buttons = active
@@ -1290,7 +1448,7 @@ async function fixFlow(loop, failure) {
   if (S.flow.original !== loop.flow || !S.flow.dirty) { if (!await openFlow(loop.flow)) return; }
   show("build");
   S.stepStatus = { [failure.step - 1]: "fail" }; S.editingStep = failure.step - 1;
-  setResult("fail", `루프 ‘${loop.name}’의 ${failure.iteration}회차가 ${failure.step}번 스텝에서 실패했습니다. ${failure.error}`);
+  setResult("fail", `루프 ‘${loop.name}’의 ${failure.iteration}회차가 ${failure.step}번 스텝에서 실패했습니다. ${failure.error}`, failHelp(failure.step - 1, failure.error || ""));
   renderFlow(`step-${failure.step - 1}-text`);
 }
 const clock = new Intl.DateTimeFormat("ko-KR", { hour: "2-digit", minute: "2-digit", second: "2-digit", hourCycle: "h23" });
@@ -1461,7 +1619,13 @@ async function openLoopForm(loop, flowName, asCopy) {
   $("lf-fail").value = loop ? loop.on_fail : "stop";
   $("lf-until-kind").value = loop && loop.until && loop.until.do === "wait_gone" ? "gone" : "visible";
   $("lf-until-text").value = ""; $("lf-until-by").value = "label";
-  $("lf-name").value = loop ? (asCopy ? `${loop.name} 사본`.slice(0, 60) : loop.name) : "";
+  const copyName = () => {
+    const taken = new Set(S.state.loops.map((l) => l.name)), base = `${loop.name.replace(/ 사본( \d+)?$/, "")} 사본`.slice(0, 56);
+    let name = base;
+    for (let n = 2; taken.has(name); n++) name = `${base} ${n}`;
+    return name;
+  };
+  $("lf-name").value = loop ? (asCopy ? copyName() : loop.name) : "";
   const devices = [...st.devices].sort((a, b) => b.booted - a.booted);
   $("lf-device").replaceChildren(h("option", { value: "" }, "정하지 않음 (시작할 때 화면 위에서 고른 기기)"),
     ...devices.map((d) => h("option", { value: d.udid }, `${d.name} · ${d.os}${d.booted ? " · 켜져 있음" : ""}`)));
@@ -1571,6 +1735,8 @@ function destText(doc, a, by) {
   return a.result === "pending" ? "아직 눌러 보지 않음" : a.reason;
 }
 const pickable = (a) => !!a.selector && !["skipped", "unreachable", "pending"].includes(a.result);
+const routeHist = makeHistory(() => R.blocks, (blocks) => { R.blocks = blocks; R.shot = null; R.saved = null; renderRoute(); });
+const draftKey = () => "simap-route:" + R.mapKey;
 function routeAdd(block) { R.blocks.push(block); R.shot = null; R.saved = null; renderRoute(); }
 function pathBlocks(doc, s) {
   const by = Object.fromEntries(doc.screens.map((x) => [x.id, x]));
@@ -1586,9 +1752,9 @@ function pathBlocks(doc, s) {
 async function routeTo(doc, s) {
   const blocks = pathBlocks(doc, s);
   if (!blocks) return toast("이 화면까지 가는 길을 지도에서 다시 찾지 못했습니다", true);
-  if (R.blocks.length && !await confirmDialog(`순서를 ‘${s.title}’까지 가는 길로 바꿀까요?`, `지금 짠 블록 ${R.blocks.length}개는 지워집니다.`, "바꾸기")) return;
+  const had = R.blocks.length;
   R.blocks = blocks; R.shot = null; R.saved = null; renderRoute();
-  toast(blocks.length ? `‘${s.title}’까지 가는 길 ${blocks.length}개를 순서에 담았습니다` : "앱을 실행하면 바로 보이는 화면입니다");
+  toast((blocks.length ? `‘${s.title}’까지 가는 길 ${blocks.length}개를 순서에 담았습니다` : "앱을 실행하면 바로 보이는 화면입니다") + (had ? ". 앞서 짠 순서는 ‘되돌리기’로 살릴 수 있습니다" : ""));
 }
 function renderDiagram(doc, walk) {
   const by = walk.by, W = 172, H = 46, COL = 236, ROW = 60;
@@ -1660,7 +1826,7 @@ function renderRoute() {
   if (R.blocks.some((b) => !b.step && !(by[b.screen] && by[b.screen].actions[b.action]))) { R.blocks = []; return renderRoute(); }
   renderDiagram(doc, walk);
   // 지금 화면과 누를 수 있는 것
-  $("route-here").textContent = cur ? `지금 화면: ${cur.id} ${cur.title}` : "지금 화면: 지도에 없는 곳";
+  $("route-here").textContent = cur ? `여기서 누를 수 있는 것: ${cur.id} ${cur.title}` : "지도에 없는 곳";
   const shots = cur ? [cur.shot, ...(cur.shots || [])].filter(Boolean) : [];
   if (!shots.includes(R.shot)) R.shot = shots[0] || null;
   $("route-shot").hidden = !R.shot;
@@ -1695,6 +1861,8 @@ function renderRoute() {
     remove: (i) => { R.blocks.splice(i, 1); changed(R.blocks.length ? `rb-${Math.min(i, R.blocks.length - 1)}-del` : null); },
   });
   $("route-save").disabled = !R.blocks.length; $("route-clear").disabled = !R.blocks.length;
+  $("route-undo").disabled = !routeHist.track();
+  try { if (R.blocks.length) localStorage.setItem(draftKey(), JSON.stringify(R.blocks)); else localStorage.removeItem(draftKey()); } catch (e) { /* 저장 공간을 못 쓰면 남기지 않는다 */ }
   $("route-result").hidden = !R.saved;
   if (R.saved) $("route-result").replaceChildren(h("span", {}, `‘${R.saved}’ 플로우로 저장했습니다. 아직 돌려 보지는 않았습니다. `),
     h("button", { type: "button", onclick: async () => { if (await openFlow(R.saved)) show("build"); } }, "플로우 만들기에서 열어 돌려 보기"));
@@ -1710,28 +1878,39 @@ async function previewRoute() {
   if (sent !== JSON.stringify(R.blocks)) return;
   $("route-preview").hidden = false;
   $("route-preview").querySelector("summary").textContent = `만들어질 스텝 ${res.steps.length}개 보기`;
-  $("route-steps").replaceChildren(...res.steps.map((t) => h("li", {}, t)));
+  $("route-steps").replaceChildren(...res.steps.map((t) => h("li", {}, nice(t))));
   $("route-warn").replaceChildren(...(res.warnings.length ? [h("div", { class: "failure", role: "status" },
     h("strong", {}, `순서가 지도와 맞지 않는 곳이 ${res.warnings.length}군데 있습니다. 저장은 되지만 그 블록에서 실패할 수 있습니다.`),
     ...res.warnings.map((w) => h("div", {}, w)))] : []));
 }
 document.querySelectorAll("[data-route-add]").forEach((b) => { b.onclick = () => routeAdd({ step: ROUTE_STEPS[b.dataset.routeAdd], kind: b.dataset.routeAdd }); });
+$("route-undo").onclick = () => { routeHist.undo(); };
 $("route-clear").onclick = async () => {
-  if (!await confirmDialog("순서를 모두 지울까요?", `블록 ${R.blocks.length}개가 지워집니다.`, "모두 지우기")) return;
   R.blocks = []; R.shot = null; R.saved = null; renderRoute();
+  toast("모두 지웠습니다. ‘되돌리기’로 살릴 수 있습니다");
 };
 $("route-save").onclick = () => busy($("route-save"), "저장하는 중…", async () => {
   const doc = M.doc, name = $("route-name").value.trim();
-  if (!name) { toast("플로우 이름을 적으세요", true); $("route-name").focus(); return; }
+  if (!name) {
+    const walk = walkRoute(doc), end = walk.by[walk.here], taken = new Set(S.state.flows.map((f) => f.name));
+    const base = (end ? `${end.title}까지` : "새 순서").replace(/[^\w가-힣 .\-]/g, " ").trim().slice(0, 40) || "새 순서";
+    let made = base; for (let n = 2; taken.has(made); n++) made = `${base} ${n}`;
+    const el = $("route-name"); el.value = made; el.focus(); el.select();
+    return toast("이름을 지어 봤습니다. 이대로 좋으면 Enter, 아니면 고쳐 적으세요");
+  }
   try {
+    hideToast();
     const res = await api("POST", `maps/${enc(doc.app)}/route`, { name, save: true,
       blocks: R.blocks.map((b) => (b.step ? { step: b.step } : { screen: b.screen, action: b.action })) });
     await refreshState(); R.saved = res.name; renderRoute();
   } catch (e) { fail(e); $("route-name").focus(); }
 });
+$("route-name").addEventListener("keydown", (e) => { if (e.key === "Enter" && !e.isComposing) { e.preventDefault(); $("route-save").click(); } });
+$("route-name").addEventListener("input", hideToast);
 $("map-all-edges").addEventListener("change", () => renderRoute());
 document.querySelectorAll("input[name=mapmode]").forEach((r) => r.addEventListener("change", () => renderMap(M.doc)));
 async function openMap() {
+  if (!M.doc && !M.data) $("map-summary").replaceChildren(h("p", { class: "empty-steps" }, "지도를 불러오는 중…"));
   if (S.state && S.state.device) {
     try {
       const { apps } = await api("GET", "apps");
@@ -1749,11 +1928,15 @@ async function refreshMap(force) {
   M.data = data;
   const job = data.exploring, running = !!(job && job.running);
   $("map-progress").hidden = !running;
-  if (running) $("map-progress-text").textContent = `${job.app} 탐색 중 · 화면 ${job.screens}개 · 누름 ${job.taps}번 · ${job.last}`;
+  if (running) $("map-progress-text").textContent = `${job.app} 탐색 중 · ${span(Date.now() / 1000 - job.started)} 지남 (길어도 ${job.max_minutes}분) · 화면 ${job.screens}개 찾음 · 누름 ${job.taps}번 · ${job.last}`;
+  $("map-old").hidden = !running;
   $("map-go").disabled = running;
   const error = job && !running && job.error ? `탐색이 멈췄습니다: ${job.error}` : "";
   $("map-error").hidden = !error; $("map-error").textContent = error;
-  if (M.wasRunning && !running && !error) toast("탐색을 마쳤습니다");
+  if (M.wasRunning && !running && !error) {
+    const done = data.maps.find((m) => m.app === job.app), bad = !!done && /^오류/.test(done.stop_reason);
+    toast(bad ? "탐색이 오류로 도중에 멈췄습니다. 찾은 데까지만 지도로 남겼습니다" : "탐색을 마쳤습니다", bad);
+  }
   M.wasRunning = running;
   const pick = $("map-app");
   if (!pick.value && data.maps.length && !M.app) { M.app = data.maps[0].app; if ([...pick.options].some((o) => o.value === M.app)) pick.value = M.app; }
@@ -1769,7 +1952,11 @@ function renderMap(doc) {
   $("map-mode").hidden = !doc; $("map-grid").hidden = route; $("map-route").hidden = !route;
   if (doc) {
     const key = `${doc.app}|${doc.started}`;
-    if (R.mapKey !== key) { R.mapKey = key; R.blocks = []; R.shot = null; R.saved = null; }  // 지도를 새로 만들면 번호가 달라진다
+    if (R.mapKey !== key) {  // 지도를 새로 만들면 번호가 달라진다. 같은 지도에서 짜던 순서는 되살린다
+      R.mapKey = key; R.blocks = []; R.shot = null; R.saved = null;
+      try { const kept = JSON.parse(localStorage.getItem(draftKey()) || "[]"); if (Array.isArray(kept)) R.blocks = kept; } catch (e) { /* 없으면 빈 순서 */ }
+      routeHist.reset();
+    }
   }
   if (!doc) {
     $("map-summary").replaceChildren(h("p", { class: "empty-steps" },
@@ -1781,7 +1968,8 @@ function renderMap(doc) {
   const left = [["skipped", "건너뜀"], ["external", "다른 앱으로 나감"], ["unreachable", "다시 가지 못함"],
     ["pending", "아직 안 눌러 봄"], ["omitted", "비슷해서 생략"]].filter(([k]) => st[k]).map(([k, t]) => `${t} ${st[k]}개`);
   $("map-summary").replaceChildren(...[
-    h("p", {}, h("strong", {}, doc.app), ` · 화면 ${st.screens}개 · 누름 ${st.taps}번${st.scrolls ? ` · 내림 ${st.scrolls}번` : ""} · ${doc.stop_reason}`),
+    h("p", {}, h("strong", {}, doc.app), ` · 화면 ${st.screens}개 · 누름 ${st.taps}번${st.scrolls ? ` · 내림 ${st.scrolls}번` : ""} · ${span(doc.ended - doc.started)} 걸림`),
+    h("p", { class: /^오류/.test(doc.stop_reason) ? "error" : "muted small" }, (doc.partial ? "탐색하는 중인 지도입니다. " : "끝난 이유: ") + doc.stop_reason),
     left.length > 0 && h("p", { class: "muted small" }, "누르지 않은 것: " + left.join(" · ")),
     doc.permissions.length > 0 && h("p", { class: "muted small" }, "거절한 권한 요청: " + doc.permissions.join(", ")),
     ...doc.notes.map((n) => h("p", { class: "note" }, n)),

@@ -450,7 +450,7 @@ class TestIdNoneElements:
 def test_act_tap은_백엔드에_탭_1회를_보내고_정규화된_step과_한국어_label을_준다(client, backend):
     r = client.post("/api/act", {"step": TAP_ADD})
     assert r.status == 200
-    assert r.json == {"step": TAP_ADD, "label": "탭 #add-button", "stability": "stable"}
+    assert r.json == {"step": TAP_ADD, "label": "누르기 #add-button", "stability": "stable"}
     assert backend.taps() == [("tap", UDID, 200.0, 397.0, None)]
     assert backend.count == 1
 
@@ -458,7 +458,7 @@ def test_act_tap은_백엔드에_탭_1회를_보내고_정규화된_step과_한�
 def test_act_dry면_백엔드를_건드리지_않고_짧은_형태도_정규화한다(client, backend):
     r = client.post("/api/act", {"step": {"tap": "더하기"}, "dry": True})
     assert r.status == 200
-    assert r.json == {"step": {"do": "tap", "target": {"label": "더하기"}}, "label": "탭 “더하기”", "stability": "label"}
+    assert r.json == {"step": {"do": "tap", "target": {"label": "더하기"}}, "label": "누르기 “더하기”", "stability": "label"}
     assert backend.calls == []
     assert backend.screen_calls == 0
     assert backend.count == 0
@@ -528,7 +528,7 @@ def test_플로우를_PUT으로_저장하면_yaml이_생기고_GET으로_같은_
     assert got.status == 200
     assert got.json == {
         "name": "counter", "app": "dev.fake.app", "timeout": 10.0, "steps": steps,
-        "labels": ["탭 #add-button", "1초 쉬기", "위로 스와이프"],
+        "labels": ["누르기 #add-button", "1초 쉬기", "위로 스와이프"],
     }
     assert r.json == got.json
     assert client.state()["flows"] == [{"name": "counter", "steps": 3, "app": "dev.fake.app"}]
@@ -556,7 +556,7 @@ def test_한글_플로우_이름은_URL_인코딩으로_저장하고_읽고_지�
     got = client.get(path).json
     assert got["name"] == "새로 고침"
     assert got["steps"] == [{"do": "tap", "target": {"label": "더하기"}}]
-    assert got["labels"] == ["탭 “더하기”"]
+    assert got["labels"] == ["누르기 “더하기”"]
     assert client.delete(path).status == 200
     assert not (ws.flows_dir / "새로 고침.yaml").exists()
 
@@ -842,7 +842,7 @@ def test_실패한_루프는_failed이고_실패_내역이_남는다(client, fai
     assert state["status_text"] == "실패"
     assert (state["iteration"], state["ok"], state["failed"]) == (1, 0, 1)
     failure = state["failures"][0]
-    assert (failure["iteration"], failure["step"], failure["label"]) == (1, 1, "탭 #missing")
+    assert (failure["iteration"], failure["step"], failure["label"]) == (1, 1, "누르기 #missing")
     assert "#missing 요소가 화면에 없습니다" in failure["error"]
 
 
@@ -887,7 +887,7 @@ def test_저장하지_않은_steps를_실어_보내면_그_steps로_1회_실행�
     assert detail["state"]["status"] == "done"
     assert (detail["state"]["iteration"], detail["state"]["step_total"]) == (1, 3)
     assert backend.count == 3
-    assert [e["label"] for e in detail["events"] if e["kind"] == "step_ok"] == ["탭 #add-button"] * 2 + ["탭 “더하기”"]
+    assert [e["label"] for e in detail["events"] if e["kind"] == "step_ok"] == ["누르기 #add-button"] * 2 + ["누르기 “더하기”"]
     assert ws.load_flow("f").steps == [TAP_ADD]  # 저장된 플로우는 그대로
 
 

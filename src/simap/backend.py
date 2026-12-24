@@ -75,8 +75,43 @@ def _run(cmd: list[str], *, timeout: float = 60, stdin: str | None = None) -> st
         raise SimapError(f"실행 파일을 찾을 수 없습니다: {cmd[0]}") from e
     if proc.returncode != 0:
         msg = (proc.stderr or proc.stdout).strip().splitlines()
-        raise SimapError(msg[-1] if msg else f"{cmd[0]} 명령이 실패했습니다")
+        raise SimapError(explain(msg[-1]) if msg else f"{cmd[0]} 명령이 실패했습니다")
     return proc.stdout
+
+
+INPUT_STOPPED = "시뮬레이터가 조작을 끝까지 받지 못했습니다"
+INPUT_LOCKED = "시뮬레이터 입력이 잠겨 있습니다"
+
+
+def explain(message: str) -> str:
+    """AXe의 영어 오류 가운데 사용자가 직접 풀어야 하는 것은 할 일을 우리말로 알려 준다."""
+    if "Device input is quarantined" in message:
+        return (f"{INPUT_LOCKED}. 앞선 조작이 도중에 끊겨서, 손가락이 눌린 채 남았을 수 있어 안전하게 멈춘 상태입니다. "
+                "시뮬레이터 화면이 멀쩡한지 본 뒤 잠금을 푸세요(웹 화면 위쪽의 ‘잠금 풀기’, 명령줄은 simap doctor --unlock-input).")
+    if "Input stopped" in message:
+        return (f"{INPUT_STOPPED}. 일부만 전달됐을 수 있어 다시 보내지 않았습니다. "
+                "시뮬레이터를 오래 켜 두면 생기는 일입니다. 되풀이되면 시뮬레이터를 껐다 켜세요.")
+    return message
+
+
+def input_locks(udid: str) -> list[Path]:
+    """AXe가 남긴 입력 잠금 기록 가운데 이 기기의 것."""
+    found = []
+    for path in Path(tempfile.gettempdir()).glob("axe-hid-*/*.quarantine.json"):
+        try:
+            if json.loads(path.read_text(encoding="utf-8")).get("simulatorUDID") == udid:
+                found.append(path)
+        except (OSError, ValueError):
+            continue
+    return found
+
+
+def clear_input_locks(udid: str) -> int:
+    """사람이 기기 화면을 확인한 뒤에만 부른다. 지운 개수를 돌려준다."""
+    locks = input_locks(udid)
+    for path in locks:
+        path.unlink(missing_ok=True)
+    return len(locks)
 
 
 def parse_tree(data: list) -> Screen:
@@ -120,6 +155,12 @@ def parse_tree(data: list) -> Screen:
 class AxeBackend:
     def __init__(self, axe: str | None = None):
         self._axe = axe or find_axe()
+
+    def input_locks(self, udid: str) -> list[Path]:
+        return input_locks(udid)
+
+    def clear_input_locks(self, udid: str) -> int:
+        return clear_input_locks(udid)
 
     @property
     def axe(self) -> str:
