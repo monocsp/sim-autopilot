@@ -140,12 +140,33 @@ def resolve(screen: Screen, sel: dict) -> Element:
     if not found:
         raise NotFound(f"{describe(sel)} 요소가 화면에 없습니다")
     if len(found) > 1:
+        outer = _wrapper(found, screen)
+        if outer is not None:
+            return outer
         hints = ", ".join(describe(suggest(el, screen)) for el in found[:4])
         raise Ambiguous(
             f"{describe(sel)} 조건에 맞는 요소가 {len(found)}개입니다. "
             f"하나만 가리키도록 좁히세요. 후보: {hints}"
         )
     return found[0]
+
+
+def _wrapper(found: list[Element], screen: Screen) -> Element | None:
+    """조건에 맞는 것이 버튼과 그 안의 글자처럼 서로 겹쳐 있으면 한 요소로 보고 바깥 것을 돌려준다.
+
+    SwiftUI의 버튼은 버튼과 안쪽 글자가 같은 라벨로 따로 잡힌다. 어느 쪽을 눌러도 같은 곳이 눌린다.
+    화면을 크게 덮는 묶음은 가운데가 엉뚱한 곳일 수 있어 한 요소로 보지 않는다.
+    """
+    def inside(inner: Element, outer: Element) -> bool:
+        return (inner.x >= outer.x - 1 and inner.y >= outer.y - 1
+                and inner.x + inner.w <= outer.x + outer.w + 1 and inner.y + inner.h <= outer.y + outer.h + 1)
+
+    for outer in found:
+        if screen.h and outer.h > screen.h * 0.25:
+            continue
+        if all(el is outer or inside(el, outer) for el in found):
+            return outer
+    return None
 
 
 def is_visible(screen: Screen, sel: dict) -> bool:

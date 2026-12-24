@@ -590,6 +590,14 @@ class Explorer:
             reason = "Ctrl-C로 멈췄습니다"
         except SimapError as e:
             reason = f"오류로 멈췄습니다: {e}"
+            # 도중에 끊긴 탐색이 먼저 만든 더 나은 지도를 지우지 않게 한다
+            try:
+                before = len(json.loads((self.final / "map.json").read_text(encoding="utf-8"))["screens"])
+            except (OSError, ValueError, KeyError):
+                before = 0
+            if before > len(self.nodes):
+                shutil.rmtree(self.out, ignore_errors=True)
+                raise SimapError(f"{e} 화면 {len(self.nodes)}개까지만 보고 멈춰서, 먼저 만든 지도(화면 {before}개)를 그대로 두었습니다.") from e
         doc = self._save(reason=reason, partial=False)
         shutil.rmtree(self.final, ignore_errors=True)
         self.out.replace(self.final)
@@ -761,12 +769,17 @@ def map_dir(ws, app: str) -> Path:
 
 
 def list_maps(ws) -> list[dict]:
-    out = []
-    for path in sorted(maps_dir(ws).glob("*/map.json")):
+    out, apps = [], set()
+    # 탐색하는 중인 지도(.tmp)는 그 앱의 지도가 아직 없을 때만 보여 준다
+    for path in sorted(maps_dir(ws).glob("*/map.json"), key=lambda p: (p.parent.name.endswith(".tmp"), p.parent.name)):
         try:
-            out.append(json.loads(path.read_text(encoding="utf-8")))
+            doc = json.loads(path.read_text(encoding="utf-8"))
         except ValueError:
             continue
+        if doc.get("app") in apps:
+            continue
+        apps.add(doc.get("app"))
+        out.append(doc)
     return out
 
 

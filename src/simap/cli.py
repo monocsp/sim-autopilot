@@ -276,6 +276,15 @@ def cmd_doctor(args, ws, backend):
             print(f"    {d['name']} · {d['os']} · {d['udid']}")
         if not booted:
             print("    켜진 기기가 없습니다. `simap boot \"기기 이름\"`으로 켜세요")
+        for d in booted:
+            locks = getattr(backend, "input_locks", lambda udid: [])(d["udid"])
+            if locks and getattr(args, "unlock_input", False):
+                backend.clear_input_locks(d["udid"])
+                print(f"✓ {d['name']}의 입력 잠금을 풀었습니다")
+            elif locks:
+                ok = False
+                print(f"✗ {d['name']}의 입력이 잠겨 있습니다. 앞선 조작이 도중에 끊겨 안전하게 멈춘 상태입니다.")
+                print("    시뮬레이터 화면이 멀쩡한지 본 뒤 `simap doctor --unlock-input`으로 푸세요. 되풀이되면 시뮬레이터를 껐다 켜세요")
     except SimapError as e:
         print(f"✗ simctl을 쓸 수 없습니다: {e}")
         ok = False
@@ -803,7 +812,8 @@ def build_parser() -> argparse.ArgumentParser:
         return sp
 
     add("setup", cmd_setup, "필요한 도구(AXe)를 설치하고 환경을 확인")
-    add("doctor", cmd_doctor, "환경 확인")
+    add("doctor", cmd_doctor, "환경 확인").add_argument(
+        "--unlock-input", action="store_true", help="조작이 끊겨 잠긴 시뮬레이터 입력을 다시 허용 (화면을 확인한 뒤에)")
     add("scheduler", cmd_scheduler, "예약된 루프를 때가 되면 시작 (켜 두는 동안만)").add_argument(
         "--interval", type=float, default=5.0, metavar="초", help="예약을 확인하는 간격 (기본 5초)")
     add("ui", cmd_ui, "웹 화면 열기: 화면에서 요소를 골라 플로우를 만들고 루프를 관리").add_argument(

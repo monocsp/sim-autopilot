@@ -518,3 +518,23 @@ def test_describe_서로_다른_셀렉터는_서로_다른_문구():
         {"label": "x", "nth": 2},
     ]
     assert len({describe(s) for s in sels}) == len(sels)
+
+
+def test_resolve_버튼과_그_안의_같은_글자는_한_요소로_본다():
+    button = el("느린 화면", id="go-slow", x=20, y=300, w=360, h=44)
+    text = el("느린 화면", type="StaticText", x=36, y=311, w=80, h=22)
+    assert resolve(screen(text, button), {"label": "느린 화면"}) is button
+
+
+def test_resolve_떨어져_있는_같은_글자는_여전히_모호하다():
+    a = el("삭제", x=20, y=100, w=100, h=40)
+    b = el("삭제", x=20, y=300, w=100, h=40)
+    with pytest.raises(Ambiguous):
+        resolve(screen(a, b), {"label": "삭제"})
+
+
+def test_resolve_화면을_크게_덮는_묶음은_한_요소로_보지_않는다():
+    group = el("홈", type="Group", x=0, y=0, w=400, h=800)
+    title = el("홈", type="Heading", x=20, y=100, w=60, h=40)
+    with pytest.raises(Ambiguous):
+        resolve(screen(group, title), {"label": "홈"})

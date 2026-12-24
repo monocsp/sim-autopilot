@@ -491,8 +491,8 @@ def test_run_flow는_스텝마다_시작과_성공_이벤트를_순서대로_낸
     flow = Flow("f", steps({"tap": "더하기"}, {"expect_text": {"id": "count-label", "equals": "횟수: 1"}}))
     runner.run_flow(flow)
     assert events == [
-        {"kind": "step_start", "index": 0, "total": 2, "label": "탭 “더하기”"},
-        {"kind": "step_ok", "index": 0, "label": "탭 “더하기”", "seconds": 0.5},
+        {"kind": "step_start", "index": 0, "total": 2, "label": "누르기 “더하기”"},
+        {"kind": "step_ok", "index": 0, "label": "누르기 “더하기”", "seconds": 0.5},
         {"kind": "step_start", "index": 1, "total": 2, "label": "글자 확인 #count-label = “횟수: 1”"},
         {"kind": "step_ok", "index": 1, "label": "글자 확인 #count-label = “횟수: 1”", "seconds": 0.0},
     ]
@@ -512,14 +512,14 @@ def test_run_flow는_실패한_스텝에서_StepFailed를_내고_이후_스텝�
         runner.run_flow(flow)
     err = exc.value
     assert err.index == 1
-    assert err.label == "탭 “없는 버튼”"
+    assert err.label == "누르기 “없는 버튼”"
     assert "“없는 버튼”" in err.cause and "2초 기다림" in err.cause
     assert "2번 스텝" in str(err)
 
     assert [(e["kind"], e["index"]) for e in events] == [
         ("step_start", 0), ("step_ok", 0), ("step_start", 1), ("step_fail", 1),
     ]
-    assert events[-1] == {"kind": "step_fail", "index": 1, "label": "탭 “없는 버튼”", "error": err.cause}
+    assert events[-1] == {"kind": "step_fail", "index": 1, "label": "누르기 “없는 버튼”", "error": err.cause}
     assert len(backend.taps()) == 1  # 실패 뒤의 탭과 입력은 나가지 않는다
     assert backend.count == 1
     assert not [c for c in backend.calls if c[0] == "type"]

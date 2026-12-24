@@ -93,9 +93,9 @@ def test_U01_화면의_요소를_누르면_동작을_고르고_스텝이_쌓인�
     pick(page, "버튼 더하기")
     assert "#add-button" in page.locator("#popover").inner_text()
     shot(page, "u01-popover")
-    act(page, "탭")
+    act(page, "누르기")
     page.wait_for_function("document.querySelectorAll('#steps li').length === 1")
-    assert steps(page) == ["탭 ‘더하기’ #add-button"], "id만으로는 알기 어려워 화면의 이름을 함께 적는다"
+    assert steps(page) == ["누르기 ‘더하기’ #add-button"], "id만으로는 알기 어려워 화면의 이름을 함께 적는다"
     wait_count(backend, udid, "횟수: 1")
     shot(page, "u01-step-added")
 
@@ -115,7 +115,7 @@ def test_U03_기록을_끄면_조작만_하고_스텝은_늘지_않는다(page, 
     page.locator("label", has_text="조작만").click()
     assert page.locator("#rec-note").is_visible(), "기록하지 않는 상태라는 것이 계속 보인다"
     pick(page, "버튼 더하기")
-    act(page, "탭")
+    act(page, "누르기")
     wait_count(backend, udid, "횟수: 2")
     assert len(steps(page)) == 1
     shot(page, "u03-not-recording")
@@ -124,14 +124,15 @@ def test_U03_기록을_끄면_조작만_하고_스텝은_늘지_않는다(page, 
 
 def test_U04_글자_확인_스텝을_추가하고_처음부터_실행해_본다(page, backend, udid):
     page.select_option("#flow-app", BUNDLE)
-    # 맨 앞에 앱 실행 스텝이 오도록: 추가한 뒤 위로 올린다
+    # 앱 실행은 나중에 더해도 맨 앞에 들어간다
+    assert page.locator("#flow-nolaunch").is_visible(), "앱 실행 없이 시작하면 어디서 시작하는지 알려 준다"
     page.click("#add-launch")
     page.wait_for_function("document.querySelectorAll('#steps li').length === 2")
-    page.get_by_role("button", name="2번 스텝 위로").click()
     assert steps(page)[0].startswith("앱 실행")
+    assert page.locator("#flow-nolaunch").is_hidden()
     wait_count(backend, udid, "횟수: 0")
     pick(page, "버튼 더하기")
-    act(page, "탭")
+    act(page, "누르기")
     wait_count(backend, udid, "횟수: 1")
     page.wait_for_function("document.querySelectorAll('#steps li').length === 3")
     pick(page, "글자 횟수: 1")
@@ -166,14 +167,17 @@ def test_U05_지운_스텝은_되돌릴_수_있다(page):
 def test_U06_저장하면_파일이_생기고_바로_반복_등록으로_이어진다(page, workdir):
     page.click("#save-flow")
     assert "이름" in page.locator("#flow-name-error").inner_text(), "이름 없이 저장하면 이름 칸 아래에 알려 준다"
+    assert page.input_value("#flow-name") == "더하기", "이름을 안 적었으면 첫 동작의 이름으로 지어 준다"
+    assert not (workdir / "flows").exists() or not list((workdir / "flows").glob("*.yaml")), "지어 준 이름은 확인받기 전에는 저장하지 않는다"
     page.fill("#flow-name", "카운터 올리기")
     assert page.locator("#flow-name-error").is_hidden(), "고치기 시작하면 오류는 사라진다"
-    assert page.locator("#loop-flow").inner_text() == "저장하고 루프 등록…"
+    assert page.locator("#loop-flow").inner_text() == "저장하고 반복(루프) 등록…"
     page.click("#save-flow")
     page.locator("#flow-result.ok", has_text="저장했습니다").wait_for()
+    assert ".yaml" not in page.locator("#flow-result").inner_text(), "파일 이름 같은 개발 용어는 보이지 않는다"
     saved = (workdir / "flows" / "카운터 올리기.yaml").read_text(encoding="utf-8")
     assert "id: add-button" in saved and "expect_text" in saved
-    assert page.locator("#loop-flow").inner_text() == "이 플로우로 루프 등록…"
+    assert page.locator("#loop-flow").inner_text() == "이 플로우로 반복(루프) 등록…"
     shot(page, "u06-saved")
 
     page.click("#loop-flow")
@@ -293,7 +297,7 @@ def test_U12_화면을_끌면_스와이프_스텝이_되고_글자를_입력할_
     page.wait_for_function("document.querySelectorAll('#steps li').length === 0")
     page.wait_for_timeout(2000)
     pick(page, "탭 목록")
-    act(page, "탭")
+    act(page, "누르기")
     page.get_by_role("button", name="글자 항목 1", exact=True).wait_for(timeout=10000)
     box = page.locator("#phone").bounding_box()
     x = box["x"] + box["width"] / 2
@@ -308,9 +312,9 @@ def test_U12_화면을_끌면_스와이프_스텝이_되고_글자를_입력할_
     shot(page, "u12-swipe")
 
     pick(page, "탭 입력")
-    act(page, "탭")
+    act(page, "누르기")
     pick(page, "입력칸 이름")
-    act(page, "탭")
+    act(page, "누르기")
     page.wait_for_timeout(1200)
     page.fill("#type-text", "홍길동 Kim")
     page.click("#type-form button")
@@ -336,7 +340,7 @@ def test_U13_스텝을_눌러_내용을_고친다(page):
     target.fill("color=red")
     page.locator("#steps .editor").get_by_role("button", name="적용").click()
     page.locator("#steps .text", has_text="color=red").wait_for()
-    assert steps(page)[0] == "탭 “color=red”", "모르는 조건은 라벨 글자로 본다"
+    assert steps(page)[0] == "누르기 “color=red”", "모르는 조건은 라벨 글자로 본다"
     page.locator("#steps .text").nth(0).click()
     page.locator("#steps .editor input").first.fill("nth=0")
     page.locator("#steps .editor").get_by_role("button", name="적용").click()
@@ -414,7 +418,7 @@ def test_U16_실패한_루프에서_바로_그_스텝을_고치러_간다(page, 
     assert page.input_value("#flow-name") == "깨진 플로우"
     assert page.locator("#steps li.fail").count() == 1
     target = page.locator("#steps .editor input").first
-    assert target.input_value() == "id=no-such-button", "실패한 스텝이 고칠 수 있게 열려 있다"
+    assert target.input_value() == "#no-such-button", "실패한 스텝이 고칠 수 있게 열려 있다"
     shot(page, "u16-fix-step")
     target.fill("id=add-button")
     page.locator("#steps .editor").get_by_role("button", name="적용").click()
@@ -460,7 +464,7 @@ def test_U18_스텝이_성공하면_루프를_끝내도록_정한다(page, workd
     shot(page, "u18-step-outcome")
     editor.get_by_role("button", name="적용").click()
     page.locator("#steps .text", has_text="성공하면 루프 완료").wait_for()
-    assert steps(page)[0] == "탭 #add-button (안 되면 건너뜀, 성공하면 루프 완료)"
+    assert steps(page)[0] == "누르기 #add-button (안 되면 건너뜀, 성공하면 루프 완료)"
     page.fill("#flow-name", "더하고 끝내기")
     page.click("#save-flow")
     page.locator("#flow-result.ok", has_text="저장했습니다").wait_for()
@@ -606,15 +610,30 @@ def test_U23_지도에서_버튼을_골라_순서를_짜고_흐름도로_본다(
     page.wait_for_function("document.querySelector('#route-warn').textContent.includes('맞지 않는 곳')")
     assert "화면의 버튼인데" in page.locator("#route-blocks li.broken").first.inner_text()
     shot(page, "u23-route-broken")
-    page.locator("#route-blocks").get_by_role("button", name="2번 블록 위로").click()
+    # 되돌리기: 단추로도, 키보드로도
+    assert page.locator("#route-undo").is_enabled()
+    page.click("#route-undo")
+    page.wait_for_function("!document.querySelector('#route-blocks li.broken')")
+    # 블록 사이의 틈에 놓아도 옮겨진다
+    first, second = blocks.nth(0).bounding_box(), blocks.nth(1).bounding_box()
+    third = blocks.nth(2).bounding_box()
+    page.mouse.move(first["x"] + 200, first["y"] + first["height"] / 2)
+    page.mouse.down()
+    page.mouse.move(second["x"] + 200, second["y"] + second["height"] / 2, steps=6)
+    page.mouse.move(second["x"] + 200, (second["y"] + second["height"] + third["y"]) / 2, steps=6)
+    page.mouse.up()
+    page.wait_for_selector("#route-blocks li.broken")
+    page.locator("body").click(position={"x": 5, "y": 5})
+    page.keyboard.press("ControlOrMeta+z")
     page.wait_for_function("!document.querySelector('#route-blocks li.broken')")
     page.wait_for_function("document.querySelector('#route-warn').textContent.trim() === ''")
 
     page.click("#route-save")
-    page.wait_for_function("document.querySelector('#toast').textContent.includes('이름을 적으세요')")
-    page.locator("#toast button").click()
+    page.wait_for_selector("#route-name-hint:not([hidden])")
+    assert page.input_value("#route-name") == "이용 안내 다녀오기", "이름을 안 적으면 가장 깊이 들어간 화면으로 지어 준다"
+    assert not (workdir / "flows" / (page.input_value("#route-name") + ".yaml")).exists()
     page.fill("#route-name", "지도-순서")
-    page.click("#route-save")
+    page.keyboard.press("Enter")
     page.wait_for_selector("#route-result:not([hidden])")
     assert "scroll_to" in (workdir / "flows" / "지도-순서.yaml").read_text(encoding="utf-8")
     page.locator("#route-result button").click()
@@ -629,9 +648,10 @@ def test_U23_지도에서_버튼을_골라_순서를_짜고_흐름도로_본다(
     # 흐름도에서 화면을 누르면 거기까지 가는 길이 순서에 담긴다
     page.click("#nav-map")
     page.wait_for_selector("#map-diagram svg .dg-node")
+    page.wait_for_function("document.querySelectorAll('#route-blocks li[draggable]').length === 4", timeout=5000)  # 짜던 순서가 남아 있다
     page.locator("#map-diagram .dg-node", has_text="결과 화면").click()
-    page.click("#confirm-ok")
     page.wait_for_function("document.querySelectorAll('#route-blocks li[draggable]').length === 2")
+    assert "되돌리기" in page.locator("#toast").inner_text(), "앞서 짠 순서를 살릴 수 있다고 알려 준다"
     assert "결과 화면" in page.locator("#route-here").inner_text()
     page.check("#map-all-edges")
     assert page.locator("#map-diagram .dg-edge.extra").count() > 5

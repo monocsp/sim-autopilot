@@ -677,9 +677,9 @@ def test_on_fail_stop이면_실패한_회차에서_멈추고_failed다(ws):
     failure = state["failures"][0]
     assert failure["iteration"] == 3
     assert failure["step"] == 2  # 사람이 읽는 1부터의 번호
-    assert failure["label"] == "탭 “더하기”"
+    assert failure["label"] == "누르기 “더하기”"
     assert "“더하기”" in failure["error"] and "0.05초 기다림" in failure["error"]
-    assert "2번 스텝" in state["message"] and "탭 “더하기”" in state["message"]
+    assert "2번 스텝" in state["message"] and "누르기 “더하기”" in state["message"]
 
     d = ws.run_dir(run_id)
     assert failure["screenshot"] == "fail-0003.png"
@@ -1043,7 +1043,7 @@ def test_events_jsonl에_run_start부터_run_end까지_순서대로_남는다(ws
 
     assert body(on_disk[0]) == {"kind": "run_start", "loop": "아침", "flow": "counter", "rule": loop.rule_text()}
     assert body(on_disk[1]) == {"kind": "iter_start", "iteration": 1, "times": 2}
-    assert body(on_disk[2]) == {"kind": "step_start", "index": 0, "total": 1, "label": "탭 “더하기”"}
+    assert body(on_disk[2]) == {"kind": "step_start", "index": 0, "total": 1, "label": "누르기 “더하기”"}
     assert body(on_disk[4]) == {"kind": "iter_ok", "iteration": 1}
     assert body(on_disk[5]) == {"kind": "iter_start", "iteration": 2, "times": 2}
     assert body(on_disk[-1]) == {
@@ -1080,10 +1080,10 @@ def test_실행_도중의_state_json은_진행_상황을_보여_준다(ws):
 
     run(ws, backend, make_loop(times=2), make_flow({"tap": "더하기"}, {"tap": "초기화"}), on_event)
     assert seen == [
-        ("running", 1, 0, 0, "탭 “더하기”"),
-        ("running", 1, 0, 1, "탭 “초기화”"),
-        ("running", 2, 1, 0, "탭 “더하기”"),
-        ("running", 2, 1, 1, "탭 “초기화”"),
+        ("running", 1, 0, 0, "누르기 “더하기”"),
+        ("running", 1, 0, 1, "누르기 “초기화”"),
+        ("running", 2, 1, 0, "누르기 “더하기”"),
+        ("running", 2, 1, 1, "누르기 “초기화”"),
     ]
 
 

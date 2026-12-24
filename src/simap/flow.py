@@ -266,7 +266,7 @@ def _label(step: dict) -> str:
     if kind == "terminate":
         return f"앱 종료 {step.get('app', '')}".strip()
     if kind == "tap":
-        return f"탭 {_target_text(step)}"
+        return f"누르기 {_target_text(step)}"
     if kind == "long_press":
         return f"{step['seconds']:g}초 길게 누르기 {_target_text(step)}"
     if kind == "type":

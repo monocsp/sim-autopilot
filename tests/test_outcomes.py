@@ -41,8 +41,8 @@ def test_기본값은_파일에_남기지_않는다():
 
 
 @pytest.mark.parametrize("step, text", [
-    ({"tap": {"id": "buy", "optional": True}}, "탭 #buy (안 되면 건너뜀)"),
-    ({"tap": {"id": "buy", "on_success": "done"}}, "탭 #buy (성공하면 루프 완료)"),
+    ({"tap": {"id": "buy", "optional": True}}, "누르기 #buy (안 되면 건너뜀)"),
+    ({"tap": {"id": "buy", "on_success": "done"}}, "누르기 #buy (성공하면 루프 완료)"),
     ({"wait_visible": {"id": "err", "optional": True, "on_success": "stop"}},
      "나타날 때까지 대기 #err (안 되면 건너뜀, 성공하면 루프 중단)"),
 ])

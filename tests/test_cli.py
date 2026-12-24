@@ -465,8 +465,8 @@ def test_start_v는_스텝마다_한_줄씩_찍는다(cli):
     cli("loop", "add", "카운터", "--flow", "f", "--times", "2")
     r = cli("start", "카운터", "-v")
     assert r.code == 0
-    assert len(re.findall(r"^      ✓ 탭 #add-button \(\d+(\.\d+)?초\)$", r.out, re.M)) == 2
-    assert len(re.findall(r"^      ✓ 탭 “초기화” \(\d+(\.\d+)?초\)$", r.out, re.M)) == 2
+    assert len(re.findall(r"^      ✓ 누르기 #add-button \(\d+(\.\d+)?초\)$", r.out, re.M)) == 2
+    assert len(re.findall(r"^      ✓ 누르기 “초기화” \(\d+(\.\d+)?초\)$", r.out, re.M)) == 2
     assert len(re.findall(r"^    ✓ 회차 완료 \(\d+(\.\d+)?초\)$", r.out, re.M)) == 2
 
 
@@ -515,7 +515,7 @@ def test_요소가_사라져_실패하면_어떤_요소가_없는지_알려_준�
     cli("loop", "add", "카운터", "--flow", "f", "--times", "5")
     r = cli("start", "카운터")
     assert r.code == 1
-    assert "  3/5회차  ✗ 1번 스텝 '탭 #add-button' 실패" in r.out
+    assert "  3/5회차  ✗ 1번 스텝 '누르기 #add-button' 실패" in r.out
     assert "#add-button 요소가 화면에 없습니다" in r.out
     assert "  3회 실행 · 성공 2 · 실패 1" in r.out
 
@@ -852,8 +852,8 @@ def test_flow_show는_스텝을_번호와_한국어_라벨로_보여_준다(cli)
     assert r.out.splitlines() == [
         "counter · dev.fake.app",
         "   1. 앱 실행",
-        "   2. 탭 #add-button",
-        "   3. 탭 “더하기”",
+        "   2. 누르기 #add-button",
+        "   3. 누르기 “더하기”",
         "   4. 글자 확인 #count-label = “횟수: 2”",
     ]
 

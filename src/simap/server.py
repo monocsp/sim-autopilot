@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 import tempfile
 import threading
+import time
 import webbrowser
 from dataclasses import replace
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -92,7 +93,20 @@ class App:
             "loops": loops,
             "loops_error": loops_error,
             "scheduler": self.scheduler_on,
+            "input_locked": bool(self.udid and self._input_locks(self.udid)),
         }
+
+    def _input_locks(self, udid: str) -> list:
+        find = getattr(self.backend, "input_locks", None)
+        return find(udid) if find else []
+
+    def unlock_input(self, body: dict) -> dict:
+        """AXe가 건 입력 잠금을 푼다. 사람이 기기 화면을 확인했다고 한 요청만 받는다."""
+        if body.get("checked") is not True:
+            raise SimapError("시뮬레이터 화면이 멀쩡한지 확인한 뒤 풀어 주세요")
+        udid = self.device()["udid"]
+        clear = getattr(self.backend, "clear_input_locks", None)
+        return {"cleared": clear(udid) if clear else 0}
 
     def elements(self) -> dict:
         device = self.device()
@@ -228,7 +242,7 @@ class App:
     # 화면 탐색
     def maps(self) -> dict:
         job = self.exploring
-        progress = {k: job[k] for k in ("app", "running", "screens", "taps", "last", "error")} if job else None
+        progress = {k: job[k] for k in ("app", "running", "screens", "taps", "last", "error", "started", "max_minutes")} if job else None
         return {"maps": explore.list_maps(self.ws), "exploring": progress, "warning": explore.WARNING}
 
     def start_explore(self, body: dict) -> dict:
@@ -252,7 +266,7 @@ class App:
         lock.acquire()
         stop = threading.Event()
         job = {"app": app_id, "running": True, "screens": 0, "taps": 0, "last": "앱을 실행하는 중", "error": None,
-               "stop": stop}
+               "stop": stop, "started": time.time(), "max_minutes": limits["max_minutes"]}
 
         def on_event(event):
             if event["kind"] == "screen":
@@ -291,6 +305,8 @@ class App:
         if "/" in fname or fname.startswith(".") or not fname.endswith(".png"):
             raise SimapError("볼 수 없는 파일입니다")
         path = explore.map_dir(self.ws, app_id) / fname
+        if not path.exists():  # 탐색하는 중에는 아직 임시 폴더에 있다
+            path = path.parent.with_name(path.parent.name + ".tmp") / fname
         if not path.exists():
             raise SimapError("파일이 없습니다")
         return (path.read_bytes(), "image/png")
@@ -403,6 +419,8 @@ def make_handler(app: App, port: int):
                 return {"targets": app.flow_targets()}
             if m == ("POST", "device"):
                 return app.select_device(self._body())
+            if (method, *p) == ("POST", "input", "unlock"):
+                return app.unlock_input(self._body())
             if m == ("POST", "install"):
                 return app.install(self._body())
             if m == ("GET", "maps") and len(p) == 1:
