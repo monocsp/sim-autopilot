@@ -772,6 +772,9 @@ def test_U26_찍은_스크린샷과_비슷한_요소_후보와_지운_루프의_
     card.locator(".shots-row img").first.wait_for()
     page.wait_for_function("[...document.querySelectorAll('.shots-row img')].every((i) => i.complete && i.naturalWidth > 100)")
     assert card.locator(".shots-row img").count() == 2
+    assert card.locator(".shots-row figcaption").all_inner_texts() == ["1회차 · 더한 뒤", "2회차 · 더한 뒤"]
+    card.locator(".shot-thumb").nth(1).click()
+    card.locator("img.failshot").wait_for()  # 누르면 그 자리에서 크게 보인다
     shot(page, "u26-shots")
     # 실패한 루프: 그때 화면에 있던 비슷한 요소를 단추로 내놓는다
     bad = page.locator(".card", has_text="오타 루프")
@@ -794,6 +797,11 @@ def test_U26_찍은_스크린샷과_비슷한_요소_후보와_지운_루프의_
     gone.wait_for(timeout=10000)
     page.wait_for_function("document.querySelector('.orphans').textContent.includes('찍는 루프')", timeout=10000)
     assert "찍는 루프" in gone.inner_text() and "성공 2" in gone.inner_text()
+    gone.get_by_role("button", name="찍은 스크린샷 2장").click()
+    gone.locator(".shots-row img").first.wait_for()
+    gone.get_by_role("button", name="로그 보기").click()
+    page.wait_for_function("document.querySelector('.orphans .log')?.textContent.includes('끝:')")
+    assert "2회차 성공" in gone.locator(".log").inner_text(), "지운 루프의 로그도 끝까지 볼 수 있다"
     shot(page, "u26-orphans")
 
 

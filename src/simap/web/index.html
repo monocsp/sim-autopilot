@@ -141,10 +141,12 @@ ol.steps .text:hover { text-decoration: underline; }
 #words dd { margin: 0; color: var(--muted); }
 .shots-row { display: flex; gap: 8px; overflow-x: auto; margin-top: 8px; }
 .shots-row figure { margin: 0; flex: none; }
+.shot-thumb { padding: 0; border: 0; background: none; border-radius: 10px; }
+.shot-thumb[aria-pressed=true] img { outline: 3px solid var(--accent, #0b5cad); }
 .shots-row img { display: block; height: 220px; border: 1px solid var(--line); border-radius: 10px; }
 .shots-row figcaption { font-size: 12px; color: var(--muted); margin-top: 2px; max-width: 110px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .orphans { margin-top: 20px; }
-.orphans li { display: flex; gap: 8px; align-items: center; padding: 6px 0; border-top: 1px solid var(--line); font-size: 13px; }
+.orphans li { padding: 6px 0; border-top: 1px solid var(--line); font-size: 13px; }
 .orphans ul { list-style: none; margin: 8px 0 0; padding: 0; }
 #quick-wrap { display: flex; gap: 6px; align-items: center; margin: 6px 0 0; font-size: 13px; }
 .failshot { display: block; margin-top: 8px; max-height: 460px; border: 1px solid var(--line); border-radius: 12px; }
@@ -629,7 +631,7 @@ const S = {
   state: null, view: "build", screen: null, acting: false,
   flow: { name: "", original: null, app: "", steps: [], labels: [], tags: [], dirty: false },
   stepStatus: {}, editingStep: null, testRun: null, picked: null, pickedByKey: false, focusEl: 0,
-  openLogs: {}, openShots: {}, openPics: {}, logs: {}, editing: null, nameTouched: false, targets: [],
+  openLogs: {}, openShots: {}, openPics: {}, logMeta: {}, bigShot: null, logs: {}, editing: null, nameTouched: false, targets: [],
 };
 
 // 공통 상태
@@ -1421,16 +1423,26 @@ function renderLoops(force) {
   const cards = $("cards");
   // 바뀐 것이 없으면 다시 그리지 않는다. 다시 그릴 때는 포커스와 로그 스크롤 위치를 되살린다
   const live = st.loops.some((l) => l.run && ACTIVE.includes(l.run.status));
-  const key = JSON.stringify([st.loops, st.orphan_runs, S.openPics, st.flows.length, S.openLogs, S.logs, Math.floor(Date.now() / (live ? 1000 : 60000))]);
+  const key = JSON.stringify([st.loops, st.orphan_runs, S.openPics, S.bigShot, st.flows.length, S.openLogs, S.logs, Math.floor(Date.now() / (live ? 1000 : 60000))]);
   if (!force && key === loopsKey) return;
   loopsKey = key;
   const gone = (st.orphan_runs || []).length ? h("div", { class: "panel orphans" },
     h("h3", {}, "지운 루프의 지난 실행"),
     h("p", { class: "small muted" }, "루프는 지웠지만 마지막 실행 기록은 남아 있습니다."),
-    h("ul", {}, st.orphan_runs.map((r) => h("li", {},
-      h("b", {}, r.loop), h("span", { class: "pill " + r.status }, r.status_text),
-      h("span", { class: "muted" }, `${r.flow} 플로우 · ${r.ok + r.failed}회 실행 · 성공 ${r.ok} · 실패 ${r.failed} · ${ago(r.ended || r.started)}`),
-      r.failures.length > 0 && h("span", { class: "muted" }, `· 마지막 실패: ${r.failures[r.failures.length - 1].step}번 스텝 ${r.failures[r.failures.length - 1].error}`))))) : null;
+    h("ul", {}, st.orphan_runs.map((r) => {
+      const key = "지운:" + r.loop, pseudo = { name: key };
+      return h("li", {},
+        h("div", { class: "row", style: "gap:8px;flex-wrap:wrap;align-items:center" },
+          h("b", {}, r.loop), h("span", { class: "pill " + r.status }, r.status_text),
+          h("span", { class: "muted" }, `${r.flow} 플로우 · ${r.ok + r.failed}회 실행 · 성공 ${r.ok} · 실패 ${r.failed} · ${ago(r.ended || r.started)}`),
+          r.failures.length > 0 && h("span", { class: "muted" }, `· 마지막 실패: ${r.failures[r.failures.length - 1].step}번 스텝 ${r.failures[r.failures.length - 1].error}`),
+          h("span", { class: "grow" }),
+          r.shots && r.shots.length > 0 && h("button", { class: "quiet", "data-key": `gone-${r.loop}-pics`, "aria-expanded": String(!!S.openPics[key]),
+            onclick: () => { S.openPics[key] = !S.openPics[key]; renderLoops(true); } }, S.openPics[key] ? "스크린샷 닫기" : `찍은 스크린샷 ${r.shots.length}장`),
+          h("button", { class: "quiet", "data-key": `gone-${r.loop}-log`, "aria-expanded": String(!!S.openLogs[key]), onclick: () => toggleLog(pseudo, r) }, S.openLogs[key] ? "로그 닫기" : "로그 보기")),
+        S.openPics[key] && r.shots && r.shots.length > 0 && shotsRow(r),
+        S.openLogs[key] && h("div", { class: "log", tabindex: "0", "data-key": `gone-${r.loop}-logbox`, "aria-label": "실행 로그" }, S.logs[key] || "불러오는 중…"));
+    }))) : null;
   if (!st.loops.length) {
     cards.replaceChildren(h("div", { class: "panel" },
       h("p", {}, "등록된 루프가 없습니다."),
@@ -1449,6 +1461,24 @@ function renderLoops(force) {
     n.scrollTop = !was || was[1] ? n.scrollHeight : was[0];  // 처음 열 때와 맨 아래를 보고 있었을 때는 최신 줄을 따라간다
   });
   focusKey(focused);
+}
+// 실행 중에 찍은 스크린샷. 누르면 그 자리에서 크게 본다
+function shotName(name) {
+  name = name.normalize("NFC");  // macOS는 한글 파일 이름을 자모로 풀어 돌려준다
+  const m = name.match(/^shot-(\d+)-(.*)\.png$/);
+  if (!m) return name;
+  return `${Number(m[1])}회차` + (/^step\d+$/.test(m[2]) ? ` · ${m[2].slice(4)}번 스텝` : ` · ${m[2]}`);
+}
+function shotsRow(run) {
+  const big = S.bigShot && S.bigShot.startsWith(run.run_id + "/") ? S.bigShot.slice(run.run_id.length + 1) : null;
+  const src = (name) => `/api/runs/${run.run_id}/file/${enc(name)}`;
+  return h("div", {},
+    h("div", { class: "shots-row" }, run.shots.map((name) => h("figure", {},
+      h("button", { type: "button", class: "shot-thumb", "aria-pressed": String(big === name), title: "눌러서 크게 보기",
+        onclick: () => { S.bigShot = big === name ? null : `${run.run_id}/${name}`; renderLoops(true); } },
+        h("img", { alt: `찍은 스크린샷 ${shotName(name)}`, loading: "lazy", src: src(name) })),
+      h("figcaption", { title: name }, shotName(name))))),
+    big && h("img", { class: "failshot", alt: `크게 본 스크린샷 ${shotName(big)}`, src: src(big) }));
 }
 function loopCard(loop) {
   const run = loop.run, active = run && ACTIVE.includes(run.status), k = (name) => `loop-${loop.name}-${name}`;
@@ -1494,11 +1524,7 @@ function loopCard(loop) {
         h("button", { "data-key": k("fix"), onclick: () => fixFlow(loop, last) }, "플로우 열어 고치기")),
       last.screenshot && S.openShots[loop.name] && h("img", { class: "failshot", alt: "실패한 순간의 기기 화면", src: `/api/runs/${run.run_id}/file/${enc(last.screenshot)}` })));
     else if (run.status === "failed" || run.status === "crashed") kids.push(h("div", { class: "failure" }, run.message || run.status_text));
-    if (run.shots && run.shots.length && S.openPics[loop.name]) kids.push(h("div", { class: "shots-row" },
-      run.shots.map((name) => h("figure", {},
-        h("a", { href: `/api/runs/${run.run_id}/file/${enc(name)}`, target: "_blank", rel: "noopener" },
-          h("img", { alt: `찍은 스크린샷 ${name}`, loading: "lazy", src: `/api/runs/${run.run_id}/file/${enc(name)}` })),
-        h("figcaption", { title: name }, name.replace(/^shot-/, "").replace(/\.png$/, ""))))));
+    if (run.shots && run.shots.length && S.openPics[loop.name]) kids.push(shotsRow(run));
   }
   const buttons = active
     ? [h("button", { "data-key": k("after"), disabled: !!run.stop_requested, onclick: () => stopRun(run, "after") }, "이번 회차 후 멈추기"),
@@ -1513,6 +1539,8 @@ function loopCard(loop) {
     !active && h("button", { class: "quiet danger", "data-key": k("del"), onclick: () => deleteLoop(loop) }, "삭제"));
   kids.push(h("div", { class: "buttons row" }, buttons));
   if (S.openLogs[loop.name]) kids.push(h("div", { class: "log", tabindex: "0", "data-key": k("logbox"), "aria-label": "실행 로그" }, S.logs[loop.name] || "불러오는 중…"));
+  if (S.openLogs[loop.name] && run && !active && !(run.shots && run.shots.length)) kids.push(h("p", { class: "small muted", style: "margin-top:6px" },
+    "이 실행에서 찍은 스크린샷은 없습니다. 플로우에 ‘+ 스크린샷 찍기’ 스텝을 넣으면 회차마다 남습니다."));
   return h("div", { class: "panel card" }, kids);
 }
 async function startLoop(loop, button) {
@@ -1524,7 +1552,7 @@ async function stopRun(run, mode) {
   try { await api("POST", `runs/${run.run_id}/stop`, { mode }); hideToast(); await refreshState(); } catch (e) { fail(e); }
 }
 async function deleteLoop(loop) {
-  if (!await confirmDialog(`‘${loop.name}’ 루프를 삭제할까요?`, "플로우는 남습니다. 마지막 실행 기록은 이 화면 아래 ‘지운 루프의 지난 실행’에 남습니다. 루프 설정은 되돌릴 수 없습니다.", "루프 삭제")) return;
+  if (!await confirmDialog(`‘${loop.name}’ 루프를 삭제할까요?`, "플로우는 남습니다. 마지막 실행의 결과·로그·스크린샷은 이 화면 아래 ‘지운 루프의 지난 실행’에서 계속 볼 수 있습니다. 루프 설정은 되돌릴 수 없습니다.", "루프 삭제")) return;
   try { await api("DELETE", "loops/" + enc(loop.name)); await refreshState(); toast("삭제했습니다"); } catch (e) { fail(e); }
 }
 // 실패한 스텝을 표시한 채로 그 플로우를 연다
@@ -1553,6 +1581,7 @@ function eventLine(ev) {
 async function loadLog(loop, run) {
   try {
     const data = await api("GET", `runs/${run.run_id}`);
+    S.logMeta[loop.name] = `${run.run_id}|${run.status}`;
     S.logs[loop.name] = data.events.map(eventLine).filter(Boolean).slice(-300).join("\n") || "로그가 없습니다";
   } catch (e) { S.logs[loop.name] = e.message; }
 }
@@ -2147,7 +2176,8 @@ window.addEventListener("beforeunload", (e) => { if (S.flow.dirty && S.flow.step
     if (document.hidden) return;
     await refreshState();
     if (S.view === "loops") for (const loop of S.state.loops) {
-      if (S.openLogs[loop.name] && loop.run && ACTIVE.includes(loop.run.status)) { await loadLog(loop, loop.run); renderLoops(); }
+      // 도는 동안은 계속, 끝난 뒤에도 마지막 줄까지 한 번 더 받는다
+      if (S.openLogs[loop.name] && loop.run && (ACTIVE.includes(loop.run.status) || S.logMeta[loop.name] !== `${loop.run.run_id}|${loop.run.status}`)) { await loadLog(loop, loop.run); renderLoops(true); }
     }
     if (S.view === "map") refreshMap();
     if (S.view === "build" && !S.acting && !S.testRun && $("popover").hidden) refreshScreen();
