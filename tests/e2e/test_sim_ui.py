@@ -171,13 +171,13 @@ def test_U06_저장하면_파일이_생기고_바로_반복_등록으로_이어�
     assert not (workdir / "flows").exists() or not list((workdir / "flows").glob("*.yaml")), "지어 준 이름은 확인받기 전에는 저장하지 않는다"
     page.fill("#flow-name", "카운터 올리기")
     assert page.locator("#flow-name-error").is_hidden(), "고치기 시작하면 오류는 사라진다"
-    assert page.locator("#loop-flow").inner_text() == "저장하고 루프 등록…"
+    assert page.locator("#loop-flow").inner_text() == "저장하고 반복(루프) 등록…"
     page.click("#save-flow")
     page.locator("#flow-result.ok", has_text="저장했습니다").wait_for()
     assert ".yaml" not in page.locator("#flow-result").inner_text(), "파일 이름 같은 개발 용어는 보이지 않는다"
     saved = (workdir / "flows" / "카운터 올리기.yaml").read_text(encoding="utf-8")
     assert "id: add-button" in saved and "expect_text" in saved
-    assert page.locator("#loop-flow").inner_text() == "이 플로우로 루프 등록…"
+    assert page.locator("#loop-flow").inner_text() == "이 플로우로 반복(루프) 등록…"
     shot(page, "u06-saved")
 
     page.click("#loop-flow")

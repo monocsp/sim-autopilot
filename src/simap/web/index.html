@@ -354,7 +354,7 @@ details .body { display: grid; gap: 12px; margin-top: 10px; }
         <span class="grow"></span>
         <span id="flow-dirty" class="small muted" hidden>저장 안 된 변경이 있습니다</span>
         <button id="save-flow">저장</button>
-        <button id="loop-flow">저장하고 루프 등록…</button>
+        <button id="loop-flow" title="이 플로우를 여러 번 반복하거나 정한 시각에 돌게 겁니다">저장하고 반복(루프) 등록…</button>
       </div>
     </div>
   </section>
@@ -962,7 +962,7 @@ $("add-launch").onclick = async () => {
   if (await perform({ do: "launch" }) && S.flow.steps.length === n + 1) { launchToFront(); if (n) toast("앱 실행을 1번에 넣었습니다"); }
 };
 $("fix-launch").onclick = async () => {
-  if (!S.flow.app) { $("flow-app").focus(); return toast("먼저 위에서 앱을 고르세요", true); }
+  if (!S.flow.app) { S.wantLaunch = true; $("flow-app").focus(); return toast("먼저 위에서 앱을 고르세요. 고르면 앱 실행을 1번에 넣습니다", true); }
   const n = S.flow.steps.length;
   await addDry({ do: "launch" });
   if (S.flow.steps.length === n + 1) { launchToFront(); toast("앱 실행을 1번에 넣었습니다"); }
@@ -1028,7 +1028,7 @@ function renderFlow(focus) {
   $("save-flow").textContent = saved ? "저장됨" : "저장";
   $("save-flow").disabled = saved;
   $("save-flow").className = saved ? "" : "primary";
-  $("loop-flow").textContent = saved ? "이 플로우로 루프 등록…" : "저장하고 루프 등록…";
+  $("loop-flow").textContent = saved ? "이 플로우로 반복(루프) 등록…" : "저장하고 반복(루프) 등록…";
   $("loop-flow").className = saved && S.ranOk ? "primary" : "";
   $("run-flow").className = saved && !S.ranOk ? "primary" : "";
   $("flow-dirty").hidden = !(f.original && f.dirty);
@@ -1220,7 +1220,7 @@ function renderFlowPick() {
   if (document.activeElement !== pick) pick.value = S.flow.original || "";
 }
 $("flow-pick").addEventListener("change", async (e) => {
-  const want = e.target.value;
+  const want = e.target.value; S.afterName = null;
   if (S.flow.dirty && S.flow.steps.length) {
     e.target.value = S.flow.original || "";
     if (!await confirmDialog("저장하지 않은 스텝을 버릴까요?", "지금 플로우에 저장하지 않은 변경이 있습니다. 다른 플로우를 열면 사라집니다.", "버리고 열기")) return;
@@ -1233,7 +1233,7 @@ async function openFlow(name) {
 }
 function newFlow() {
   S.flow = { name: "", original: null, app: S.flow.app, steps: [], labels: [], tags: [], dirty: false };
-  $("flow-name").value = ""; S.stepStatus = {}; S.editingStep = null; setResult(); nameError(); flowHist.reset(); renderFlow(); renderFlowPick();
+  $("flow-name").value = ""; S.afterName = null; S.stepStatus = {}; S.editingStep = null; setResult(); nameError(); flowHist.reset(); renderFlow(); renderFlowPick();
 }
 function loadFlow(data) {
   S.flow = { name: data.name, original: data.name, app: data.app || "", steps: data.steps, labels: data.labels,
@@ -1253,7 +1253,11 @@ function suggestName() {
 }
 $("flow-name").addEventListener("input", (e) => { S.flow.name = e.target.value.trim(); S.flow.dirty = true; nameError(); hideToast(); renderFlow(); });
 $("flow-name").addEventListener("keydown", (e) => { if (e.key === "Enter" && !e.isComposing) { e.preventDefault(); const next = S.afterName === "loop" ? "loop-flow" : "save-flow"; S.afterName = null; $(next).click(); } });
-$("flow-app").addEventListener("change", (e) => { S.flow.app = e.target.value; S.flow.dirty = true; hideToast(); renderFlow(); });
+$("flow-app").addEventListener("change", (e) => {
+  S.flow.app = e.target.value; S.flow.dirty = true; hideToast(); renderFlow();
+  if (S.wantLaunch && S.flow.app && needsLaunch()) $("fix-launch").click();
+  S.wantLaunch = false;
+});
 function setApp(bundle) {
   const s = $("flow-app");
   if (bundle && ![...s.options].some((o) => o.value === bundle)) s.append(h("option", { value: bundle }, bundle));
@@ -1273,13 +1277,13 @@ async function saveFlow() {
   if (!f.steps.length) { toast("스텝이 하나 이상 있어야 저장할 수 있습니다", true); return false; }
   if (!f.name) {
     const el = $("flow-name"); el.value = f.name = suggestName(); f.dirty = true; el.focus(); el.select();
-    nameError(S.afterName === "loop" ? "이름을 지어 봤습니다. Enter를 치거나 ‘저장하고 루프 등록’을 한 번 더 누르면 이 이름으로 저장하고 이어 갑니다."
-      : "이름을 지어 봤습니다. 이대로 좋으면 Enter를 치거나 ‘저장’을 한 번 더 누르세요. 아니면 고쳐 적으세요.", true); renderFlow(); return false;
+    nameError(S.afterName === "loop" ? "이름을 지어 봤습니다. Enter를 치면 저장하고 이어 갑니다."
+      : "이름을 지어 봤습니다. Enter나 ‘저장’을 누르면 저장됩니다.", true); renderFlow(); return false;
   }
   try {
     const original = f.original, renamed = original && original !== f.name;
     const data = await api("PUT", "flows/" + enc(f.name), { app: f.app, steps: f.steps, create: !original || renamed });
-    await refreshState(); S.keepHistory = true; loadFlow(data); S.keepHistory = false; hideToast();
+    const ran = S.ranOk; await refreshState(); S.keepHistory = true; loadFlow(data); S.keepHistory = false; S.ranOk = ran; hideToast();
     setResult("ok", renamed ? `‘${data.name}’ 이름으로 새로 저장했습니다. 원래 플로우 ‘${original}’도 그대로 있습니다.` : `‘${data.name}’ 이름으로 저장했습니다`);
     return true;
   } catch (e) {
@@ -1305,6 +1309,7 @@ $("run-flow").onclick = async () => {
   const f = S.flow;
   try {
     const run = await api("POST", "flows/" + enc(f.name || "이름 없는 플로우") + "/run", { app: f.app, steps: f.steps });
+    S.ranOk = false;
     S.testRun = { id: run.run_id, seen: 0 }; S.stepStatus = {}; S.editingStep = null; setResult("info", "실행하는 중…");
     $("stop-flow").hidden = false; renderFlow(); pollTestRun();
   } catch (e) { fail(e); }
@@ -1972,7 +1977,7 @@ function renderMap(doc) {
     if (R.mapKey !== key) {  // 지도를 새로 만들면 번호가 달라진다. 같은 지도에서 짜던 순서는 되살린다
       R.mapKey = key; R.blocks = []; R.shot = null; R.saved = null;
       let past = [];
-      try { const kept = JSON.parse(localStorage.getItem(draftKey()) || "null"); if (kept && Array.isArray(kept.blocks)) { R.blocks = kept.blocks; past = kept.past; } } catch (e) { /* 없으면 빈 순서 */ }
+      try { const kept = JSON.parse(localStorage.getItem(draftKey()) || "null"); if (Array.isArray(kept)) R.blocks = kept; else if (kept && Array.isArray(kept.blocks)) { R.blocks = kept.blocks; past = kept.past; } } catch (e) { /* 없으면 빈 순서 */ }
       routeHist.reset(); routeHist.load(past);
     }
   }
