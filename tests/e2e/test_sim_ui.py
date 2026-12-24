@@ -1,0 +1,308 @@
+"""실제 시뮬레이터 + 웹 화면 시나리오. 브라우저(Chrome)를 Playwright로 조작한다.
+
+시나리오 번호는 docs/test-scenarios.md와 같다. 한 브라우저 세션에서 차례로 진행한다.
+"""
+
+from __future__ import annotations
+
+import socket
+import subprocess
+import sys
+import time
+
+import pytest
+from simhelp import BUNDLE, SHOTS, label_of
+
+playwright = pytest.importorskip("playwright.sync_api")
+
+
+def free_port() -> int:
+    with socket.socket() as s:
+        s.bind(("127.0.0.1", 0))
+        return s.getsockname()[1]
+
+
+@pytest.fixture(scope="module")
+def workdir(tmp_path_factory):
+    return tmp_path_factory.mktemp("ui")
+
+
+@pytest.fixture(scope="module")
+def page(workdir, backend, udid):
+    port = free_port()
+    server = subprocess.Popen(
+        [sys.executable, "-m", "simap", "--dir", str(workdir), "ui", "--no-open", "--port", str(port)],
+        stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+    )
+    backend.launch(udid, BUNDLE)
+    time.sleep(1.5)
+    with playwright.sync_playwright() as p:
+        browser = p.chromium.launch(channel="chrome")
+        pg = browser.new_page(viewport={"width": 1280, "height": 940})
+        pg.errors = []
+        pg.on("pageerror", lambda e: pg.errors.append(str(e)))
+        pg.on("dialog", lambda d: d.accept(pg.dialog_answer) if d.type == "prompt" else d.accept())
+        pg.dialog_answer = ""
+        pg.goto(f"http://127.0.0.1:{port}/")
+        pg.wait_for_selector("#shot:not([hidden])", timeout=20000)
+        yield pg
+        browser.close()
+    server.terminate()
+    server.wait(timeout=10)
+
+
+def shot(pg, name: str) -> None:
+    SHOTS.mkdir(parents=True, exist_ok=True)
+    pg.wait_for_timeout(400)
+    pg.screenshot(path=str(SHOTS / f"{name}.png"))
+
+
+def pick(pg, aria_name: str) -> None:
+    """화면 위의 요소를 눌러 동작 고르기 창을 연다."""
+    click_center(pg, pg.get_by_role("button", name=aria_name, exact=True))
+    pg.wait_for_selector("#popover:not([hidden])")
+
+
+def click_center(pg, locator) -> None:
+    """사람이 누르듯 요소 한가운데를 마우스로 누른다(겹친 요소가 있어도 그 자리를 누른다)."""
+    locator.wait_for(timeout=10000)
+    pg.wait_for_function("!S.acting")  # 앞 동작을 보내는 동안에는 화면이 다음 조작을 받지 않는다
+    box = locator.bounding_box()
+    pg.mouse.click(box["x"] + box["width"] / 2, box["y"] + box["height"] / 2)
+
+
+def act(pg, action: str) -> None:
+    pg.locator("#popover .actions button", has_text=action).first.click()
+
+
+def steps(pg) -> list[str]:
+    return pg.locator("#steps .text").all_inner_texts()
+
+
+def wait_count(backend, udid, expected: str, timeout: float = 15) -> None:
+    end = time.monotonic() + timeout
+    while time.monotonic() < end:
+        if label_of(backend, udid, "count-label") == expected:
+            return
+        time.sleep(0.3)
+    raise AssertionError(f"횟수가 {expected}가 되지 않았습니다 (지금 {label_of(backend, udid, 'count-label')})")
+
+
+def test_U01_화면의_요소를_누르면_동작을_고르고_스텝이_쌓인다(page, backend, udid):
+    shot(page, "u01-start")
+    pick(page, "버튼 더하기")
+    assert "#add-button" in page.locator("#popover").inner_text()
+    shot(page, "u01-popover")
+    act(page, "탭")
+    page.wait_for_function("document.querySelectorAll('#steps li').length === 1")
+    assert steps(page) == ["탭 #add-button"]
+    wait_count(backend, udid, "횟수: 1")
+    shot(page, "u01-step-added")
+
+
+def test_U02_같은_라벨의_두_버튼은_서로_다른_셀렉터로_구분된다(page):
+    texts = []
+    for i in range(2):
+        click_center(page, page.get_by_role("button", name="버튼 확인", exact=True).nth(i))
+        page.wait_for_selector("#popover:not([hidden])")
+        texts.append(page.locator("#popover p.muted").inner_text())
+        page.keyboard.press("Escape")
+        page.wait_for_selector("#popover", state="hidden")
+    assert sorted(texts) == ["#confirm-left", "#confirm-right"]
+
+
+def test_U03_기록을_끄면_조작만_하고_스텝은_늘지_않는다(page, backend, udid):
+    page.uncheck("#record")
+    pick(page, "버튼 더하기")
+    act(page, "탭")
+    wait_count(backend, udid, "횟수: 2")
+    assert len(steps(page)) == 1
+    page.check("#record")
+
+
+def test_U04_글자_확인_스텝을_추가하고_처음부터_실행해_본다(page, backend, udid):
+    page.select_option("#flow-app", BUNDLE)
+    # 맨 앞에 앱 실행 스텝이 오도록: 추가한 뒤 위로 올린다
+    page.click("#add-launch")
+    page.wait_for_function("document.querySelectorAll('#steps li').length === 2")
+    page.get_by_role("button", name="2번 스텝 위로").click()
+    assert steps(page)[0].startswith("앱 실행")
+    wait_count(backend, udid, "횟수: 0")
+    pick(page, "버튼 더하기")
+    act(page, "탭")
+    wait_count(backend, udid, "횟수: 1")
+    page.wait_for_function("document.querySelectorAll('#steps li').length === 3")
+    pick(page, "글자 횟수: 1")
+    act(page, "인지 확인")
+    page.wait_for_function("document.querySelectorAll('#steps li').length === 4")
+    # 순서: 앱 실행, 탭, 탭, 글자 확인(횟수: 1) → 두 번 탭하면 2가 되므로 일부러 실패를 만든다
+    assert steps(page)[3] == "글자 확인 #count-label = “횟수: 1”"
+    page.click("#run-flow")
+    page.wait_for_selector("#flow-result.fail", timeout=40000)
+    assert "4번 스텝" in page.locator("#flow-result").inner_text()
+    assert "횟수: 2" in page.locator("#flow-result").inner_text(), "실제 화면의 글자를 알려 줘야 한다"
+    assert page.locator("#steps li.fail").count() == 1
+    shot(page, "u04-run-failed")
+
+    # 두 번째 탭 스텝을 지우면 통과한다
+    page.get_by_role("button", name="3번 스텝 삭제").click()
+    assert len(steps(page)) == 3
+    page.click("#run-flow")
+    page.wait_for_selector("#flow-result.ok", timeout=40000)
+    assert page.locator("#steps li.ok").count() == 3
+    shot(page, "u04-run-ok")
+
+
+def test_U05_지운_스텝은_되돌릴_수_있다(page):
+    before = steps(page)
+    page.get_by_role("button", name="3번 스텝 삭제").click()
+    assert len(steps(page)) == 2
+    page.locator("#toast button", has_text="되돌리기").click()
+    assert steps(page) == before
+
+
+def test_U06_저장하면_파일이_생기고_바로_반복_등록으로_이어진다(page, workdir):
+    page.click("#save-flow")
+    assert "이름" in page.locator("#toast").inner_text(), "이름 없이 저장하면 무엇이 빠졌는지 알려 준다"
+    page.fill("#flow-name", "카운터 올리기")
+    page.click("#save-flow")
+    page.wait_for_selector("#flow-result.ok")
+    saved = (workdir / "flows" / "카운터 올리기.yaml").read_text(encoding="utf-8")
+    assert "tap: {id: add-button}" in saved and "expect_text" in saved
+    shot(page, "u06-saved")
+
+    page.click("#loop-flow")
+    page.wait_for_selector("#loop-dialog[open]")
+    assert page.input_value("#lf-flow") == "카운터 올리기"
+    assert page.input_value("#lf-name") == "카운터 올리기 10회", "이름은 규칙에서 자동으로 채워진다"
+    page.fill("#lf-times", "3")
+    assert page.input_value("#lf-name") == "카운터 올리기 3회"
+    assert "3번 반복합니다" in page.locator("#lf-summary").inner_text()
+    shot(page, "u06-loop-form")
+
+
+def test_U07_저장하고_시작하면_진행이_보이고_끝나면_완료로_바뀐다(page, backend, udid):
+    page.click("#lf-save-start")
+    page.wait_for_selector(".card .pill.running, .card .pill.starting", timeout=10000)
+    shot(page, "u07-running")
+    page.wait_for_selector(".card .pill.done", timeout=60000)
+    card = page.locator(".card").inner_text()
+    assert "카운터 올리기 3회" in card and "3/3회" in card
+    shot(page, "u07-done")
+    page.get_by_role("button", name="기록 보기").click()
+    page.wait_for_selector(".log")
+    log = page.locator(".log").inner_text()
+    assert "3회차 성공" in log and "탭 #add-button" in log
+    shot(page, "u07-log")
+    page.get_by_role("button", name="기록 닫기").click()
+
+
+def test_U08_끝없는_루프는_폼에서_막고_이유를_알려_준다(page):
+    page.click("#new-loop")
+    page.wait_for_selector("#loop-dialog[open]")
+    page.locator("label", has_text="조건이 될 때까지").click()
+    page.click("#lf-save")
+    assert "요소" in page.locator("#lf-error").inner_text(), "조건 요소를 안 골랐다고 알려 준다"
+    page.select_option("#lf-until-el", "__text")
+    page.fill("#lf-until-text", "목표 달성")
+    page.fill("#lf-until-max", "")
+    page.click("#lf-save")
+    page.wait_for_selector("#lf-error:not([hidden])")
+    assert "최대 횟수나 최대 실행 시간" in page.locator("#lf-error").inner_text()
+    assert page.locator("#loop-dialog[open]").count() == 1, "오류가 나면 폼은 열린 채로 남는다"
+    shot(page, "u08-endless-blocked")
+    page.click("#lf-cancel")
+
+
+def test_U09_조건_루프를_등록해_돌리면_조건이_되는_회차에서_멈춘다(page, backend, udid, workdir):
+    # 플로우: 더하기 한 번. 명령줄로 만든 파일도 화면에 바로 나타난다.
+    (workdir / "flows" / "한 번 더하기.yaml").write_text("steps:\n- tap: {id: add-button}\n", encoding="utf-8")
+    backend.launch(udid, BUNDLE)
+    time.sleep(1.5)
+    page.wait_for_timeout(1800)
+    page.click("#new-loop")
+    page.wait_for_selector("#loop-dialog[open]")
+    page.select_option("#lf-flow", "한 번 더하기")
+    page.locator("label", has_text="조건이 될 때까지").click()
+    page.select_option("#lf-until-el", "__text")
+    page.fill("#lf-until-text", "목표 달성")
+    page.fill("#lf-until-max", "20")
+    assert "“목표 달성” 요소가 보일 때까지" in page.locator("#lf-summary").inner_text()
+    shot(page, "u09-until-form")
+    page.click("#lf-save-start")
+    card = page.locator(".card", has_text="한 번 더하기")
+    card.locator(".pill.done").wait_for(timeout=90000)
+    text = card.inner_text()
+    assert "5/20회" in text and "조건 충족" in text
+    wait_count(backend, udid, "횟수: 5")
+    shot(page, "u09-until-done")
+
+
+def test_U10_도는_루프를_화면에서_바로_멈춘다(page, backend, udid):
+    card = page.locator(".card", has_text="카운터 올리기 3회")
+    card.get_by_role("button", name="수정").click()
+    page.wait_for_selector("#loop-dialog[open]")
+    page.fill("#lf-times", "200")
+    page.fill("#lf-name", "오래 도는 루프")
+    page.click("#lf-save-start")
+    card = page.locator(".card", has_text="오래 도는 루프")
+    card.locator(".pill.running").wait_for(timeout=15000)
+    assert page.locator(".card", has_text="카운터 올리기 3회").count() == 0, "이름을 바꾸면 예전 이름은 사라진다"
+    page.wait_for_timeout(4000)
+    assert "실행 중입니다" in page.locator("#banner").inner_text()
+    shot(page, "u10-running-banner")
+    started = time.monotonic()
+    card.get_by_role("button", name="지금 멈추기").click()
+    card.locator(".pill.stopped").wait_for(timeout=15000)
+    assert time.monotonic() - started < 15
+    assert "/200회" in card.inner_text()
+    shot(page, "u10-stopped")
+
+
+def test_U11_루프를_복제하고_지운다(page):
+    page.dialog_answer = "복제본"
+    page.locator(".card", has_text="오래 도는 루프").get_by_role("button", name="복제").click()
+    page.locator(".card", has_text="복제본").wait_for(timeout=10000)
+    page.locator(".card", has_text="복제본").get_by_role("button", name="삭제").click()
+    page.locator(".card", has_text="복제본").wait_for(state="detached", timeout=10000)
+    assert page.locator(".card").count() == 2
+
+
+def test_U12_화면을_끌면_스와이프_스텝이_되고_글자를_입력할_수_있다(page, backend, udid):
+    backend.launch(udid, BUNDLE)
+    time.sleep(1.5)
+    page.click("#nav-build")
+    page.select_option("#flow-pick", "")
+    page.wait_for_function("document.querySelectorAll('#steps li').length === 0")
+    page.wait_for_timeout(2000)
+    pick(page, "탭 목록")
+    act(page, "탭")
+    page.get_by_role("button", name="글자 항목 1", exact=True).wait_for(timeout=10000)
+    box = page.locator("#phone").bounding_box()
+    x = box["x"] + box["width"] / 2
+    page.mouse.move(x, box["y"] + box["height"] * 0.7)
+    page.mouse.down()
+    page.mouse.move(x, box["y"] + box["height"] * 0.5, steps=5)
+    page.mouse.move(x, box["y"] + box["height"] * 0.3, steps=5)
+    page.mouse.up()
+    page.wait_for_function("document.querySelectorAll('#steps li').length === 2", timeout=15000)
+    assert steps(page)[1].startswith("스와이프 (0.50, 0.70) → (0.50, 0.30)")
+    page.get_by_role("button", name="글자 항목 1", exact=True).wait_for(state="detached", timeout=10000)
+    shot(page, "u12-swipe")
+
+    pick(page, "탭 입력")
+    act(page, "탭")
+    pick(page, "입력칸 이름")
+    act(page, "탭")
+    page.wait_for_timeout(1200)
+    page.fill("#type-text", "홍길동 Kim")
+    page.click("#type-form button")
+    page.wait_for_function("document.querySelectorAll('#steps li').length === 5", timeout=15000)
+    assert steps(page)[4] == "입력 “홍길동 Kim”"
+    field = [e for e in backend.screen(udid).elements if e.id == "name-field"][0]
+    assert field.value == "홍길동 Kim"
+    shot(page, "u12-typed")
+
+
+def test_U13_진행_중에_자바스크립트_오류가_없었다(page):
+    assert page.errors == []
