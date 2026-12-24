@@ -280,3 +280,41 @@ def test_S18_예약한_시각에_스케줄러가_루프를_시작한다(cli, bac
     show = cli("loop", "show", "예약 루프").stdout
     assert "예약대로 시작했습니다" in show
     shoot("s18-scheduled-run")
+
+
+def test_S19_에이전트가_JSON만으로_화면을_읽고_눌러_보고_플로우를_저장해_돌린다(cli, backend, fresh_app, shoot, tmp_path):
+    import json
+
+    def j(*argv):
+        r = cli("--json", *argv)
+        lines = r.stdout.strip().splitlines()
+        assert len(lines) == 1, f"stdout은 JSON 한 줄이어야 한다: {r.stdout!r}"
+        return r.returncode, json.loads(lines[0])
+
+    code, doc = j("do", f"launch: {BUNDLE}", "--tree")
+    assert code == 0 and doc["ok"], doc
+    add = next(e for e in doc["elements"] if e["id"] == "add-button")
+    assert add["selector"] == {"id": "add-button"} and add["on_screen"]
+
+    code, doc = j("do", json.dumps({"tap": add["selector"]}), "--tree")
+    assert code == 0
+    assert next(e for e in doc["elements"] if e["id"] == "count-label")["label"] == "횟수: 1"
+
+    code, doc = j("do", "tap: 없는버튼", "--timeout", "1")
+    assert code == 1 and doc["ok"] is False and "없는버튼" in doc["error"]
+    assert label_of(backend, fresh_app, "count-label") == "횟수: 1", "실패한 조작은 아무것도 누르지 않는다"
+
+    path = tmp_path / "agent.yaml"
+    path.write_text(f"app: {BUNDLE}\nsteps:\n- launch\n" + ADD_ONCE * 2, encoding="utf-8")
+    code, doc = j("flow", "check", str(path))
+    assert code == 0 and any("확인이 없습니다" in n for n in doc["notes"])
+    path.write_text(path.read_text(encoding="utf-8") + "- expect_text: {id: count-label, equals: '횟수: 2'}\n", encoding="utf-8")
+    code, doc = j("flow", "add", str(path), "--name", "에이전트")
+    assert code == 0 and doc["notes"] == []
+
+    code, doc = j("run", "에이전트", "--times", "2")
+    assert code == 0 and doc["run"]["status"] == "done" and doc["run"]["ok"] == 2 and doc["run"]["failures"] == []
+    shot = tmp_path / "now.png"
+    code, doc = j("tree", "--shot", str(shot))
+    assert code == 0 and shot.stat().st_size > 10_000
+    shoot("s19-agent-json")

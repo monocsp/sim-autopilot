@@ -226,6 +226,24 @@ steps:
 
 터미널에서 플로우를 만들려면 `simap record 이름 --app 번들ID`를 씁니다. 화면 요소가 번호와 함께 나오고, 번호를 입력하면 탭합니다.
 
+## 다른 에이전트가 쓰게 하기
+
+Claude Code 같은 에이전트가 simap을 도구로 쓸 수 있습니다. 에이전트는 화면을 읽고 플로우를 쓰는 데까지만 관여하고, 재생은 지금처럼 코드만으로 합니다.
+
+```bash
+simap guide                                   # 에이전트가 읽는 안내 (설치된 버전에 맞는 내용)
+simap --json tree --shot now.png              # 화면 요소와 추천 셀렉터, 스크린샷
+simap --json do 'tap: {id: add-button}' --tree   # 스텝 하나를 실행하고 바뀐 화면까지 받기
+simap --json flow check 파일.yaml              # 문법 검사와, 잘못 돌기 쉬운 곳 알림
+simap --json flow add 파일.yaml --name 이름
+simap --json run 이름 --times 5
+```
+
+- 어느 명령에나 `--json`을 붙이면 stdout에 JSON 한 줄만 나옵니다. `ok`, `exit`, 실패하면 `error`가 들어 있습니다.
+- 종료 코드는 0 성공, 1 실패, 2 인자 오류, 130 중단입니다.
+- 실패한 실행은 `run.failures[]`와 `run.run_dir`의 스크린샷·요소 목록으로 조사합니다.
+- Claude Code에서는 `skills/simap` 폴더를 `~/.claude/skills/`에 복사하면 스킬로 잡힙니다. 다른 에이전트에는 `AGENTS.md`를 읽히거나 `simap guide`를 실행하게 하면 됩니다.
+
 ## 알아 둘 점
 
 - iOS 시뮬레이터만 됩니다. 실제 기기와 Android는 지원하지 않습니다.

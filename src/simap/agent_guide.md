@@ -8,6 +8,7 @@ simap은 iOS 시뮬레이터의 앱을 누르고 밀고 입력하는 명령줄 �
 - 모든 명령에 `--json`을 붙인다(명령 앞이든 뒤든). stdout에는 JSON 한 줄만 나오고, 표나 진행 글은 나오지 않는다.
   - 성공: `{"ok": true, "exit": 0, ...}` / 실패: `{"ok": false, "exit": 1, "error": "이유"}`
   - 종료 코드: 0 성공, 1 실패, 2 인자 오류, 130 중단됨.
+- 실패하면 stderr에도 오류가 한 줄 나온다. stdout만 읽어 파싱한다(`2>&1`로 합치지 않는다).
 - `--dir 폴더`로 작업 폴더를 정한다. 플로우는 `폴더/flows/이름.yaml`, 실행 기록은 `폴더/.simap/runs/`에 쌓인다.
 - 묻는 명령은 쓰지 않는다: `simap record`, 옵션 없는 `simap loop add`, `--yes` 없는 `simap explore`.
 - 조작은 실제로 일어나고 되돌릴 수 없다. simap은 눌렀는지 모를 때 다시 누르지 않는다. 에이전트도 실패한 `do`를
@@ -77,6 +78,7 @@ steps:
   그래서 `tree`에 같은 라벨이 Button과 StaticText로 겹쳐 나와도 `label`만으로 눌린다.
 - `launch`는 앱을 껐다 켠다. 메모리의 상태와 화면 위치는 처음으로 돌아가지만, 앱이 저장해 둔 데이터와 로그인은 남는다.
 - 요소는 기본 10초까지 기다린다. 화면이 바뀌는 조작 뒤에는 `sleep` 대신 `wait_visible`을 둔다.
+- `expect_text`는 요소의 `label`과 `value` 중 하나라도 맞으면 통과한다. 입력칸의 내용은 `value`에 있다.
 - 끝에는 `expect_text`나 `wait_visible`을 두어 정말 됐는지 확인한다. `tap`과 `type`은 보내기만 하고 확인하지 않는다.
 - `optional: true`는 요소가 없으면 건너뛰고, `on_success: done`은 그 스텝이 성공하면 루프를 완료로 끝낸다.
 
@@ -100,8 +102,9 @@ simap --json run 이름 --until-visible "목표 달성" --max-minutes 10
 ```
 
 결과의 `run`: `status`(done 완료, failed 실패, stopped 중단, exhausted 조건 미충족), `iteration`, `ok`, `failed`,
-`failures[]`(`iteration`, `step`, `label`, `error`, `screenshot`, `elements`), `run_dir`, `screenshots[]`.
-`screenshots`는 `screenshot` 스텝이 `run_dir`에 남긴 파일 이름이다. `status`가 done이어도 화면이 맞는지는 플로우의
+`failures[]`(`iteration`, `step`, `label`, `error`, `screenshot_path`, `elements_path`), `run_dir`, `screenshots[]`.
+`screenshots`는 `screenshot` 스텝이 남긴 PNG의 경로다. `elements_path`의 JSON은 실패한 순간의 요소 배열이다
+(`type`, `id`, `label`, `value`, 위치. `selector`는 없다). `status`가 done이어도 화면이 맞는지는 플로우의
 확인 스텝만큼만 보장되니, 중요한 결과는 `expect_text`로 확인하거나 스크린샷을 열어 본다.
 실패하면 `run_dir` 안의 `screenshot`(PNG)과 `elements`(JSON)가 실패한 순간의 화면이다. `error`와 함께 읽고
 그 스텝을 고친 뒤 `flow add --force`로 다시 저장해 돌린다.
@@ -111,12 +114,13 @@ simap --json run 이름 --until-visible "목표 달성" --max-minutes 10
 ```
 simap --json loop add 루프이름 --flow 플로우이름 --times 200 --keep-going
 simap --json start 루프이름 -b      # run.run_id, run.run_dir
-simap --json status 루프이름        # run.status가 starting·running이면 도는 중
+simap --json status 루프이름 --wait 120   # 끝날 때까지 최대 120초 기다렸다가 알려 줌. 아직이면 run.status가 running
 simap --json stop 루프이름 --now
 simap --json loop list | show 루프이름 | edit 루프이름 --times 50 | rm 루프이름
 ```
 
-루프 이름은 플로우 이름과 따로 관리된다(같아도 된다). `loop add`에는 `--times`나 `--max-minutes` 중 하나가 꼭 있어야 한다.
+멈춘 루프를 다시 `start`하면 이어서가 아니라 처음(0회)부터 새 실행으로 돈다. `status`는 가장 최근 실행만 보여 주고,
+지난 실행은 `loop show`의 `runs[]`에 있다. 루프 이름은 플로우 이름과 따로 관리된다(같아도 된다). `loop add`에는 `--times`나 `--max-minutes` 중 하나가 꼭 있어야 한다.
 
 기기 하나에서는 한 번에 하나만 실행된다. 다른 실행이 있으면 오류로 알려 준다.
 
@@ -128,8 +132,16 @@ simap --json map show --app 번들ID          # 화면과, 무엇을 누르면 �
 simap --json map flow S3 이름 --app 번들ID   # S3 화면까지 가는 플로우를 저장
 ```
 
-탐색은 버튼을 실제로 누른다. 위험해 보이는 버튼(삭제, 결제, 로그아웃 등)은 누르지 않고 기록만 한다.
-로그인된 실제 계정이 있는 앱이면 사용자에게 먼저 묻는다.
+탐색은 버튼을 실제로 누른다. 이름이 위험해 보이는 버튼(삭제, 결제, 로그아웃 등)만 누르지 않고 기록한다.
+"저장", "공유", 외부 링크처럼 이름으로 걸러지지 않는 버튼은 눌린다. 그래서 실제 계정이나 지우면 안 되는 데이터가
+있는 앱이면 사용자에게 먼저 묻는다.
+
+- `explore`는 `--max-minutes`를 거의 다 쓰고, 끝날 때까지 아무것도 출력하지 않는다. 명령의 제한 시간을 그보다 길게 잡는다.
+  탐색은 루프가 아니어서 `status`에 나오지 않는다.
+- `map show`의 `map.screens[]`: `id`(S1…), `title`, `actions[]`. 각 action의 `result`는 도착한 화면의 id이거나
+  `same`(화면이 그대로), `skipped`(누르지 않음. `reason`에 이유), `external`(다른 앱으로 나감), `unreachable`,
+  `pending`(한도 때문에 아직 안 눌러 봄)이다. `skipped`에는 `selector`가 없을 수 있다.
+- `stop_reason`이 한도에 닿았다고 하면 지도는 일부만 담고 있다(`stats.pending`이 남은 수).
 
 ## 막혔을 때
 

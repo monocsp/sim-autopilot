@@ -30,7 +30,9 @@ def _run_summary(ws, state: dict) -> dict:
     out = {k: state.get(k) for k in keys if k in state}
     run_dir = ws.run_dir(state["run_id"])
     out["run_dir"] = str(run_dir)
-    out["screenshots"] = sorted(p.name for p in run_dir.glob("shot-*.png"))
+    out["screenshots"] = sorted(str(p) for p in run_dir.glob("shot-*.png"))
+    out["failures"] = [f | {k + "_path": str(run_dir / f[k]) for k in ("screenshot", "elements") if f.get(k)}
+                       for f in out.get("failures") or []]
     return out
 
 
@@ -755,6 +757,8 @@ def cmd_loop_status(args, ws, backend):
         return cmd_loop_list(args, ws, backend)
     ws.get_loop(args.name)
     run = ws.latest_run(args.name)
+    if run and run["status"] in ACTIVE and getattr(args, "wait", None):
+        run = loopmod.wait_finished(ws, run["run_id"], timeout=args.wait)
     _result(loop=args.name, run=_run_summary(ws, run) if run else None)
     if not run:
         print(f"'{args.name}' 루프는 아직 실행한 적이 없습니다")
@@ -1086,6 +1090,7 @@ def build_parser() -> argparse.ArgumentParser:
         sp = parent.add_parser("status", help="실행 상태", description="실행 상태")
         sp.set_defaults(fn=cmd_loop_status)
         sp.add_argument("name", nargs="?", metavar="루프이름")
+        sp.add_argument("--wait", type=float, metavar="초", help="실행 중이면 끝날 때까지 이 시간만큼 기다렸다가 알려 줌")
     sub.add_parser("ls", help="루프와 최근 실행 상태").set_defaults(fn=cmd_loop_list)
 
     sp = sub.add_parser("_exec")

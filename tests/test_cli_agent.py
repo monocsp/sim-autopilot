@@ -189,3 +189,16 @@ def test_status와_ls는_루프의_마지막_실행을_준다(cli):
 def test_guide는_안내를_찍는다(cli):
     r = cli("guide")
     assert r.code == 0 and "--json" in r.out and "flow add" in r.out
+
+
+def test_status의_wait는_끝난_실행을_바로_돌려준다(cli):
+    cli.flow("f")
+    assert cli("loop", "add", "L", "--flow", "f", "--times", "1").code == 0
+    assert cli("start", "L").code == 0
+    assert out_json(cli("--json", "status", "L", "--wait", "5"))["run"]["status"] == "done"
+
+
+def test_실패_기록의_파일은_절대_경로로도_준다(cli):
+    cli.flow("f", [{"do": "tap", "target": {"label": "없는버튼"}, "timeout": 0.05}])
+    failure = out_json(cli("--json", "run", "f"))["run"]["failures"][0]
+    assert failure["elements_path"].startswith("/") and failure["elements_path"].endswith(failure["elements"])
