@@ -165,6 +165,29 @@ def _on_screen(el: Element, screen: Screen) -> bool:
     return 0 <= cx <= screen.w and 0 <= cy <= screen.h
 
 
+# 스크롤은 천천히 민다. 빨리 밀면 관성으로 그때그때 다른 만큼 움직인다 (1초에 화면의 30%면 거의 민 만큼만 간다)
+SCROLL_FROM, SCROLL_TO, SCROLL_SECONDS = (0.5, 0.7), (0.5, 0.4), 1.0
+
+
+def tab_bar_top(screen: Screen) -> float | None:
+    """화면 아래 탭 막대의 윗변. 목록의 행이 그 밑에 깔려 있으면 눌러도 탭 막대가 눌린다."""
+    tabs = [el.y for el in screen.elements if el.type == "RadioButton" and el.y > screen.h * 0.75]
+    return min(tabs) if tabs else None
+
+
+def tap_area(screen: Screen) -> tuple[float, float]:
+    """스크롤해서 들여온 요소를 눌러도 되는 세로 범위. 위쪽 제목 막대와 아래쪽 탭 막대를 피한다."""
+    bar = tab_bar_top(screen)
+    bottom = screen.h * 0.88
+    return screen.h * 0.13, min(bottom, bar) if bar is not None else bottom
+
+
+def layout(screen: Screen) -> frozenset:
+    """요소와 그 자리. 밀었는데 이 값이 그대로면 더 내려가지 않는 것이다."""
+    return frozenset((el.type, el.id, el.label, round(el.x), round(el.y), round(el.w), round(el.h))
+                     for el in screen.elements)
+
+
 def suggest(el: Element, screen: Screen) -> dict:
     """요소 하나만 가리키는 가장 튼튼한 셀렉터를 고른다.
 

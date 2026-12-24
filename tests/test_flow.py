@@ -92,13 +92,14 @@ STEP_CASES = [
     ({"press": "lock"}, {"do": "press", "button": "lock"}),
     ("screenshot", {"do": "screenshot"}),
     ({"screenshot": "결과 화면"}, {"do": "screenshot", "name": "결과 화면"}),
+    ({"scroll_to": "약관"}, {"do": "scroll_to", "target": {"label": "약관"}, "max": 10}),
 ]
 STEP_IDS = [str(raw) for raw, _ in STEP_CASES]
 STEPS = [inner for _, inner in STEP_CASES]
 
 
-def test_예시가_KINDS_12종을_모두_다룬다():
-    assert len(KINDS) == 12
+def test_예시가_KINDS_13종을_모두_다룬다():
+    assert len(KINDS) == 13
     assert {inner["do"] for inner in STEPS} == set(KINDS)
 
 

@@ -11,7 +11,9 @@
   - 탭이나 입력은 한 번만 보낸다. 결과가 이상해도 다시 누르지 않는다.
   - 누르지 않는 것: 위험해 보이는 이름, 스위치, 입력칸, 꺼진 버튼, 하나로 가리킬 수 없는 요소,
     모달 뒤에 깔린 요소. 건너뛴 것은 이유와 함께 지도에 남긴다.
-  - 스크롤은 하지 않는다. 처음 보이는 요소만 다룬다.
+  - 화면에서 누를 것을 다 눌러 본 뒤에 한 번씩 아래로 내려 새로 보이는 요소를 찾는다. 위로는 올리지
+    않는다. 내려야 보이는 요소는 지도에 scroll로 표시하고, 플로우에는 scroll_to 스텝을 넣는다.
+  - 내린 화면은 지문이 달라진다. 내려 본 화면에서 본 요소만으로 이루어진 화면이면 같은 화면으로 친다.
 """
 
 from __future__ import annotations
@@ -21,12 +23,13 @@ import json
 import re
 import shutil
 import time
-from dataclasses import asdict, dataclass, field
+from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Callable
 
 from . import flow as flowmod, selectors as sel
-from .errors import Cancelled, SimapError
+from .errors import Ambiguous, Cancelled, NotFound, SimapError
+from .runner import scroll_to
 
 MAP_VERSION = 1
 TAPPABLE = ("Button", "RadioButton", "Cell", "Link")
@@ -55,6 +58,10 @@ WARNING = (
 )
 
 
+class _OutOfBudget(SimapError):
+    """누르기·내리기 횟수나 시간 한도에 닿았다. 요소를 못 찾은 것과 구별해 탐색 전체를 끝낸다."""
+
+
 def _sleep(seconds: float) -> None:
     time.sleep(seconds)
 
@@ -65,6 +72,7 @@ class Options:
     max_depth: int = 5
     max_actions: int = 200  # 경로를 다시 밟는 탭도 센다
     max_minutes: float = 10.0
+    max_scrolls: int = 8  # 화면 하나에서 아래로 내리는 횟수. 0이면 내리지 않는다
     deny: tuple[str, ...] = DENY
     settle: float = 0.5  # 화면이 멈췄는지 보려고 다시 읽는 간격
     settle_max: float = 8.0
@@ -87,6 +95,16 @@ def _key(el) -> tuple[str, str] | None:
     if el.type in STRUCTURAL and el.label:
         return (el.type, _norm(el.label))
     return None
+
+
+def _spot(el) -> tuple:
+    """sel.layout이 요소 하나를 적는 모양."""
+    return (el.type, el.id, el.label, round(el.x), round(el.y), round(el.w), round(el.h))
+
+
+def placed(screen) -> frozenset:
+    """지문에 드는 요소와 그 세로 자리. 내려 둔 화면으로 돌아왔는지 볼 때 쓴다(본문 글자가 바뀌어도 같다)."""
+    return frozenset((k, round(el.y)) for el in screen.elements if (k := _key(el)))
 
 
 def fingerprint(screen) -> tuple[str, frozenset]:
@@ -141,6 +159,15 @@ def active_elements(screen, base=None) -> list:
     return els
 
 
+def fits_on_screen(screen) -> bool:
+    """내용이 화면 아래쪽까지 차 있지 않으면 내려 볼 것이 없다고 본다. 내려 보는 한 번을 아낀다."""
+    bar = sel.tab_bar_top(screen)
+    limit = (bar if bar is not None else screen.h) - screen.h * 0.12
+    content = [el for el in screen.elements
+               if el.type not in ("Application", "Window", "Group", "RadioButton", "Other") and el.h < screen.h * 0.5]
+    return bool(content) and max(el.y + el.h for el in content) < limit
+
+
 def unsafe_reason(el, deny) -> str | None:
     """누르면 안 되는 요소면 이유를 돌려준다. 후보를 고를 때와 누르기 직전에 둘 다 본다."""
     if not el.enabled:
@@ -150,21 +177,41 @@ def unsafe_reason(el, deny) -> str | None:
     return f"위험할 수 있는 이름입니다 (‘{hit}’)" if hit else None
 
 
-def candidates(screen, active: list, opts: Options) -> list[dict]:
-    """이 화면에서 눌러 볼 동작과, 누르지 않기로 한 요소(이유 포함)."""
+def candidates(screen, active: list, opts: Options, *, groups: dict | None = None, seen: set | None = None,
+               area: tuple[float, float] | None = None) -> list[dict]:
+    """이 화면에서 눌러 볼 동작과, 누르지 않기로 한 요소(이유 포함).
+
+    내린 화면을 볼 때는 groups와 seen을 이어 받아 이미 다룬 요소를 다시 넣지 않고, area(세로 범위)
+    안에 들어온 요소만 받는다. 범위 밖 요소는 다음에 내렸을 때 받는다.
+    """
     out: list[dict] = []
-    groups: dict[tuple, dict] = {}
+    groups = {} if groups is None else groups
+    seen = set() if seen is None else seen
+    bar = sel.tab_bar_top(screen)
     for el in active:
         name = el.label or el.id or el.type
         item = {"type": el.type, "label": name, "text": name}
-        if el.type in NEVER_TAP:
-            if NEVER_TAP[el.type] and (el.id or el.label):
-                out.append({**item, "result": "skipped", "reason": NEVER_TAP[el.type]})
+        if el.type not in NEVER_TAP and el.type not in TAPPABLE:
             continue
-        if el.type not in TAPPABLE:
+        raw = (el.type, el.id, el.label)
+        if raw in seen:
             continue
         cx, cy = el.center
         if not (0 <= cx <= screen.w and 0 <= cy <= screen.h):
+            continue
+        if area is not None and not area[0] <= cy <= area[1]:
+            continue
+        if bar is not None and cy >= bar and el.type != "RadioButton":
+            continue  # 탭 막대 밑에 깔린 행. 내리면 올라온다
+        seen.add(raw)
+        if screen.w and screen.h:  # 스크린샷 위에 요소 자리를 그릴 때 쓴다 (화면 비율)
+            item["frame"] = [round(el.x / screen.w, 4), round(el.y / screen.h, 4),
+                             round(el.w / screen.w, 4), round(el.h / screen.h, 4)]
+        if area is not None:
+            item["scroll"] = True
+        if el.type in NEVER_TAP:
+            if NEVER_TAP[el.type] and (el.id or el.label):
+                out.append({**item, "result": "skipped", "reason": NEVER_TAP[el.type]})
             continue
         why = unsafe_reason(el, opts.deny)
         if why:
@@ -240,12 +287,20 @@ class Node:
     shot: str | None = None
     elements: int = 0
     failures: int = 0
+    swipes: int = 0  # 아래로 내린 횟수
+    scroll_done: bool = False
+    scroll_limit: bool = False  # 한도 때문에 더 아래는 보지 않았다
+    shots: list[str] = field(default_factory=list)  # 내린 뒤의 스크린샷
     keys: frozenset = field(default_factory=frozenset, repr=False)
+    top: frozenset = field(default_factory=frozenset, repr=False)  # 내리기 전의 요소 배치
+    frontier: frozenset = field(default_factory=frozenset, repr=False)  # 마지막으로 내려 본 자리의 배치
+    place: frozenset = field(default_factory=frozenset, repr=False)  # 이 화면을 떠날 때의 자리 (placed)
+    groups: dict = field(default_factory=dict, repr=False)
+    seen: set = field(default_factory=set, repr=False)
 
     def to_doc(self) -> dict:
-        doc = asdict(self)
-        doc.pop("keys")
-        return doc
+        hidden = ("keys", "top", "frontier", "place", "groups", "seen", "scroll_done")
+        return {f: (list(v) if isinstance(v, list) else v) for f, v in self.__dict__.items() if f not in hidden}
 
 
 class Explorer:
@@ -262,7 +317,9 @@ class Explorer:
         self.clock, self.sleep = clock, sleep or _sleep
         self.nodes: dict[str, Node] = {}
         self.by_fp: dict[str, str] = {}
-        self.actions_done = 0
+        self.actions_done = 0  # 탭과 스와이프를 합친 수
+        self.swipes_done = 0
+        self.broken_swipes = 0
         self.permissions: list[str] = []
         self.notes: list[str] = []
         self.seen_dest: dict[str, list[str]] = {}  # 셀렉터 → 지금까지 도착한 화면들
@@ -322,17 +379,83 @@ class Explorer:
         why = unsafe_reason(el, self.opts.deny)
         if why:
             return f"누르기 직전에 다시 보니 {why}"
+        self._check_budget()
         self.backend.tap(self.udid, *el.center)
         self.actions_done += 1
         self.sleep(self.opts.settle)
+        return None
+
+    def _check_budget(self) -> None:
+        limit = self._budget_left()
+        if limit:
+            raise _OutOfBudget(limit)
+
+    def _swipe(self, screen=None) -> bool:
+        self._check_budget()
+        screen = screen or self._last_screen
+        (fx, fy), (tx, ty) = sel.SCROLL_FROM, sel.SCROLL_TO
+        try:
+            self.backend.swipe(self.udid, fx * screen.w, fy * screen.h, tx * screen.w, ty * screen.h,
+                               sel.SCROLL_SECONDS)
+        except SimapError:
+            # 스크롤은 누르기가 아니다. 다시 밀지 않고, 부른 쪽이 화면을 읽어 움직였는지 보고 이어 간다
+            self.broken_swipes += 1
+            if self.broken_swipes > 5:
+                raise
+            self.notes.append("내리는 도중 입력이 끊긴 적이 있습니다. 다시 밀지 않고 화면을 읽어 이어 갔습니다")
+            self.actions_done += 1
+            self.sleep(self.opts.settle)
+            return False
+        self.actions_done += 1
+        self.swipes_done += 1
+        self.sleep(self.opts.settle)
+        return True
+
+    def _scroll_to(self, selector: dict, node: Node | None = None) -> bool:
+        """요소가 누를 수 있는 자리에 올 때까지 내린다. 플로우의 scroll_to 스텝과 같은 규칙이다.
+
+        node를 주면 더 엄격하게 본다. 화면 위쪽에 걸친 요소는 처음 자리 그대로일 때만(움직이지 않는
+        막대의 버튼) 받는다. 제목 막대 밑으로 올라간 행을 누르면 막대가 눌린다.
+        """
+        try:
+            el, screen, _ = scroll_to(selector, read=self.observe, swipe=self._swipe,
+                                      max_swipes=self.opts.max_scrolls + 1)
+        except (NotFound, Ambiguous):
+            return False
+        return node is None or el.center[1] >= sel.tap_area(screen)[0] or _spot(el) in node.top
+
+    def _lookup(self, screen, source: Node | None = None, selector: dict | None = None) -> Node | None:
+        """이미 아는 화면이면 그 화면.
+
+        내려 둔 화면은 지문이 처음과 다르다. 지문만으로 '본 요소의 일부만 있으면 같은 화면'이라고 하면
+        요소가 적은 다른 화면까지 합쳐지므로, 두 경우에만 같은 화면으로 친다.
+          - 떠날 때와 요소의 자리가 똑같다 (뒤로 가기나 탭으로 돌아왔다)
+          - 방금 그 화면에서 눌렀는데, 누른 요소가 그대로 있고 본 적 있는 요소만 보인다 (화면이 안 바뀌었다)
+        """
+        fp, keys = fingerprint(screen)
+        if fp in self.by_fp:
+            return self.nodes[self.by_fp[fp]]
+        if not keys:
+            return None
+        here = placed(screen)
+        for node in self.nodes.values():
+            if node.swipes and node.place == here:
+                return node
+        if source is not None and source.swipes and selector and keys <= source.keys:
+            try:
+                sel.resolve(screen, selector)
+                return source
+            except SimapError:
+                pass
         return None
 
     # 화면 등록 -----------------------------------------------------------
 
     def _register(self, screen, source: Node | None, edge: dict | None, base=None) -> Node | None:
         fp, keys = fingerprint(screen)
-        if fp in self.by_fp:
-            return self.nodes[self.by_fp[fp]]
+        known = self._lookup(screen, source, edge["selector"] if edge else None)
+        if known is not None:
+            return known
         if len(self.nodes) >= self.opts.max_screens:
             return None
         active = active_elements(screen, base)
@@ -345,10 +468,15 @@ class Explorer:
         node = Node(
             id=node_id, fingerprint=fp, title=title, depth=depth,
             path=(source.path + [edge]) if source and edge else [],
-            actions=candidates(screen, active, self.opts),
+            actions=[],
             anchor=_anchor(screen, active, source.keys if source else frozenset()),
             overlay=len(active) < len(screen.elements), elements=len(screen.elements), keys=keys,
         )
+        node.actions = candidates(screen, active, self.opts, groups=node.groups, seen=node.seen)
+        node.top = node.frontier = sel.layout(screen)
+        # 알림창과 시트는 내리지 않는다. 시트는 밀면 크기가 바뀌거나 닫힐 수 있다
+        node.scroll_done = (node.overlay or self.opts.max_scrolls <= 0 or depth >= self.opts.max_depth
+                            or fits_on_screen(screen))
         if depth >= self.opts.max_depth:
             for a in node.actions:
                 if a["result"] == "pending":
@@ -376,8 +504,12 @@ class Explorer:
     def _goto(self, target: Node) -> Node | None:
         """앱을 다시 실행해 target까지 기록된 경로를 밟는다. 도착한 화면(다른 화면일 수도 있다)을 돌려준다."""
         screen = self._launch()
-        here = self.nodes.get(self.by_fp.get(fingerprint(screen)[0], ""))
+        here = self._lookup(screen)
         root = self.nodes["S1"]
+        if here is not root:
+            # 다른 앱에서 돌아오는 길이면 앱이 앞에 뜨기까지 더 걸린다. 누르지 않고 한 번만 더 읽어 본다
+            self.sleep(self.opts.launch_settle * 2)
+            here = self._lookup(self.observe())
         if here is not root:
             self.notes.append("앱을 다시 실행했더니 처음과 다른 화면에서 시작했습니다. 앱이 이전 상태를 기억하는 것 같습니다")
             target.failures += 1
@@ -387,11 +519,11 @@ class Explorer:
                 raise Cancelled("중단 요청으로 멈췄습니다")
             if self._budget_left():
                 return here
-            if self._tap(edge["selector"]):
+            if (edge.get("scroll") and not self._scroll_to(edge["selector"])) or self._tap(edge["selector"]):
                 target.failures += 1
                 return here
             screen = self.observe()
-            here = None if left_app(screen, self.home_app) else self.nodes.get(self.by_fp.get(fingerprint(screen)[0], ""))
+            here = None if left_app(screen, self.home_app) else self._lookup(screen)
             if here is None or here.id != edge["to"]:
                 target.failures += 1
                 self.notes.append(f"{target.title}({target.id})까지 가는 경로가 다시 밟을 때 달라졌습니다")
@@ -400,7 +532,7 @@ class Explorer:
 
     def _next_target(self) -> Node | None:
         waiting = [n for n in self.nodes.values()
-                   if n.failures < 2 and any(a["result"] == "pending" for a in n.actions)]
+                   if n.failures < 2 and (not n.scroll_done or any(a["result"] == "pending" for a in n.actions))]
         return min(waiting, key=lambda n: (n.depth, int(n.id[1:]))) if waiting else None
 
     # 본체 ----------------------------------------------------------------
@@ -426,9 +558,14 @@ class Explorer:
                 if limit:
                     reason = limit
                     break
-                action = None
-                if current is not None:
-                    action = next((a for a in current.actions if a["result"] == "pending"), None)
+                pending = [a for a in current.actions if a["result"] == "pending"] if current is not None else []
+                action = pending[0] if pending else None
+                # 마지막 하나를 누르면 이 화면을 떠나기 쉽다. 떠나기 전에, 와 있는 김에 내려 본다
+                if current is not None and not current.scroll_done and current.failures < 2 and (
+                        not pending or (len(pending) == 1 and sel.layout(self._last_screen) == current.frontier)):
+                    current = self._scan(current)
+                    self._save(reason="탐색하는 중", partial=True)
+                    continue
                 if action is None:
                     target = self._next_target()
                     if target is None:
@@ -445,6 +582,8 @@ class Explorer:
                 if len(self.nodes) >= self.opts.max_screens and current is None:
                     reason = f"화면 {self.opts.max_screens}개 한도에 닿았습니다"
                     break
+        except _OutOfBudget as e:
+            reason = str(e)
         except Cancelled:
             reason = "중단 요청으로 멈췄습니다"
         except KeyboardInterrupt:
@@ -464,7 +603,14 @@ class Explorer:
         if action.get("tab") and len(dests) >= 2 and len(set(dests)) == 1 and dests[0] != "external":
             action.update(result="same" if dests[0] == node.id else dests[0], assumed=True)
             return node
+        if node.swipes:
+            here = self._reach(node, action)
+            if here is not node:
+                action.update(result="unreachable", reason="내려야 보이는 요소인데 다시 찾지 못했습니다"
+                              if action.get("scroll") else "이 화면까지 다시 가지 못했습니다")
+                return here
         before = self._last_screen
+        node.place = placed(before)
         self.on_event({"kind": "tap", "screen": node.id, "text": action["text"], "label": action["label"]})
         why = self._tap(action["selector"])
         if why:
@@ -479,6 +625,8 @@ class Explorer:
             self.seen_dest.setdefault(key, []).append("external")
             return None
         edge = {"selector": action["selector"], "label": action["label"]}
+        if action.get("scroll"):
+            edge["scroll"] = True
         dest = self._register(screen, node, edge, base=before)
         if dest is None:
             action.update(result="skipped", reason=f"화면 {self.opts.max_screens}개 한도로 새 화면을 기록하지 않았습니다")
@@ -492,9 +640,91 @@ class Explorer:
                     if a.pop("limit", None):
                         a.pop("reason", None)
                         a["result"] = "pending"
+                dest.scroll_done = dest.overlay or self.opts.max_scrolls <= 0
         action["result"] = "same" if dest is node else dest.id
         self.seen_dest.setdefault(key, []).append(dest.id)
         return dest
+
+    # 스크롤 --------------------------------------------------------------
+
+    def _in_reach(self, node: Node, action: dict) -> bool:
+        """지금 화면에서 이 동작의 요소를 바로 누를 수 있는지."""
+        screen = self._last_screen
+        try:
+            el = sel.resolve(screen, action["selector"])
+        except SimapError:
+            return False
+        if _spot(el) in node.top:
+            return True  # 내리기 전과 같은 자리: 아직 안 내렸거나, 내려도 움직이지 않는 막대의 버튼이다
+        top, bottom = sel.tap_area(screen)
+        return top <= el.center[1] <= bottom
+
+    def _reach(self, node: Node, action: dict) -> Node | None:
+        """내려 본 화면에서 동작의 요소가 눌리는 자리에 오게 한다. 있는 화면을 돌려준다(node가 아니면 실패)."""
+        if self._in_reach(node, action):
+            return node
+        if action.get("scroll") and self._scroll_to(action["selector"], node):
+            return node
+        # 위로는 올리지 않으므로 앱을 다시 실행해 처음 자리에서 다시 찾는다
+        here = self._goto(node)
+        if here is not node:
+            return here
+        if self._in_reach(node, action):
+            return node
+        if action.get("scroll") and self._scroll_to(action["selector"], node):
+            return node
+        return None
+
+    def _scan(self, node: Node) -> Node | None:
+        """한 번 더 내려 새로 보이는 요소를 동작에 더한다. 있는 화면을 돌려준다."""
+        screen = self._last_screen
+        here = sel.layout(screen)
+        if here != node.frontier:
+            if here != node.top:
+                at = self._goto(node)
+                if at is not node:
+                    if node.failures >= 2:
+                        node.scroll_done = True
+                    return at
+            for _ in range(node.swipes):
+                self._swipe()
+            screen = self.observe()
+        sent = self._swipe(screen)
+        after = self.observe()
+        if left_app(after, self.home_app):
+            node.scroll_done = True
+            return None
+        active = active_elements(after)
+        moved = sel.layout(after) != sel.layout(screen)
+        if not sent and not moved:
+            return node  # 끊겨서 안 움직인 것이다. 끝에 닿았다고 보지 않고 다음 차례에 다시 내려 본다
+        if moved:
+            node.swipes += 1
+            area = sel.tap_area(after)
+        else:
+            node.scroll_done = True  # 더 내려가지 않는다. 범위 밖이라 미뤄 둔 것까지 받는다
+            area = (sel.tap_area(after)[0], after.h) if node.swipes else None
+            if area is None:
+                return node
+        found = candidates(after, active, self.opts, groups=node.groups, seen=node.seen, area=area)
+        node.actions.extend(found)
+        node.keys = node.keys | fingerprint(after)[1]
+        node.frontier = sel.layout(after)
+        node.place = placed(after)
+        if found:
+            name = f"{node.id}-{node.swipes + (0 if moved else 1)}.png"
+            try:
+                self.backend.screenshot(self.udid, str(self.out / name))
+                node.shots.append(name)
+                for a in found:
+                    a["shot"] = name
+            except SimapError:
+                pass
+        if moved and node.swipes >= self.opts.max_scrolls:
+            node.scroll_done = node.scroll_limit = True
+        self.on_event({"kind": "scroll", "id": node.id, "title": node.title, "swipes": node.swipes,
+                       "actions": sum(1 for a in found if a["result"] == "pending")})
+        return node
 
     def _save(self, *, reason: str, partial: bool) -> dict:
         screens = [n.to_doc() for n in self.nodes.values()]
@@ -503,8 +733,10 @@ class Explorer:
             "version": MAP_VERSION, "app": self.app, "device": self.udid, "partial": partial,
             "started": round(self.started, 1), "ended": round(time.time(), 1), "stop_reason": reason,
             "options": {"max_screens": self.opts.max_screens, "max_depth": self.opts.max_depth,
-                        "max_actions": self.opts.max_actions, "max_minutes": self.opts.max_minutes},
-            "stats": {"screens": len(screens), "taps": self.actions_done, "pending": count("pending"),
+                        "max_actions": self.opts.max_actions, "max_minutes": self.opts.max_minutes,
+                        "max_scrolls": self.opts.max_scrolls},
+            "stats": {"screens": len(screens), "taps": self.actions_done - self.swipes_done,
+                      "scrolls": self.swipes_done, "pending": count("pending"),
                       "skipped": count("skipped"), "external": count("external"),
                       "unreachable": count("unreachable"),
                       "omitted": sum(a.get("omitted", 0) for n in self.nodes.values() for a in n.actions)},
@@ -574,6 +806,8 @@ def flow_to(doc: dict, screen: dict, name: str) -> flowmod.Flow:
         step = {"do": "tap", "target": edge["selector"]}
         if edge.get("label") and "label" not in edge["selector"]:
             step["note"] = edge["label"]
+        if edge.get("scroll"):
+            steps.append({**step, "do": "scroll_to"})
         steps.append(step)
         anchor = by_id[edge["to"]].get("anchor")
         if anchor:
@@ -584,4 +818,4 @@ def flow_to(doc: dict, screen: dict, name: str) -> flowmod.Flow:
 def path_text(doc: dict, screen: dict) -> str:
     if not screen["path"]:
         return "앱을 실행하면 바로"
-    return " → ".join(edge["label"] for edge in screen["path"])
+    return " → ".join(("(내려서) " if edge.get("scroll") else "") + edge["label"] for edge in screen["path"])

@@ -610,7 +610,8 @@ def _print_map(doc: dict) -> None:
     from . import explore
 
     stats = doc["stats"]
-    print(f"{doc['app']} · 화면 {stats['screens']}개 · 탭 {stats['taps']}번 · {doc['stop_reason']}")
+    scrolls = f" · 내리기 {stats['scrolls']}번" if stats.get("scrolls") else ""
+    print(f"{doc['app']} · 화면 {stats['screens']}개 · 탭 {stats['taps']}번{scrolls} · {doc['stop_reason']}")
     left = [f"{text} {stats.get(key, 0)}개" for key, text in (
         ("skipped", "건너뜀"), ("external", "다른 앱으로 나감"), ("unreachable", "다시 가지 못함"),
         ("pending", "아직 안 눌러 봄"), ("omitted", "비슷해서 생략")) if stats.get(key)]
@@ -618,8 +619,13 @@ def _print_map(doc: dict) -> None:
         print("누르지 않은 것: " + " · ".join(left))
     for s in doc["screens"]:
         print(f"\n{s['id']}  {s['title']}  ← {explore.path_text(doc, s)}")
+        if s.get("swipes"):
+            cut = " (한도에 닿아 더 아래는 보지 않음)" if s.get("scroll_limit") else ""
+            print(f"   아래로 {s['swipes']}번 내려 봄{cut}")
         for a in s["actions"]:
             more = f" 외 비슷한 {a['omitted']}개" if a.get("omitted") else ""
+            if a.get("scroll"):
+                more += " (내려야 보임)"
             if a["result"] in ("skipped", "unreachable", "external"):
                 mark, what = "-", a["reason"]
             elif a["result"] == "same":
@@ -650,14 +656,18 @@ def cmd_explore(args, ws, backend):
             print("시작하지 않았습니다")
             return 0
     opts = explore.Options(max_screens=args.max_screens, max_depth=args.max_depth,
-                           max_actions=args.max_actions, max_minutes=args.max_minutes)
+                           max_actions=args.max_actions, max_minutes=args.max_minutes,
+                           max_scrolls=args.max_scrolls)
 
     def show(event):
         if event["kind"] == "screen":
             print(f"  새 화면 {event['id']}: {event['title']} (눌러 볼 것 {event['actions']}개)", flush=True)
         elif event["kind"] == "permission":
             print(f"  권한 요청을 거절했습니다: {event['text']}", flush=True)
-        elif args.verbose:
+        elif event["kind"] == "scroll":
+            if event["actions"] or args.verbose:
+                print(f"  {event['id']} {event['title']}: 아래로 내려 눌러 볼 것 {event['actions']}개를 더 찾음", flush=True)
+        elif args.verbose and event["kind"] == "tap":
             print(f"    {event['screen']}에서 누름: {event['label']}", flush=True)
 
     lock = loopmod.DeviceLock(device["udid"], f"{args.app} 화면 탐색")
@@ -821,7 +831,10 @@ def build_parser() -> argparse.ArgumentParser:
     sp.add_argument("--device", metavar="기기")
     sp.add_argument("--max-screens", type=int, default=30, metavar="개", help="기록할 화면 수 한도 (기본 30)")
     sp.add_argument("--max-depth", type=int, default=5, metavar="단계", help="처음 화면에서 몇 번 눌러 들어갈지 (기본 5)")
-    sp.add_argument("--max-actions", type=int, default=200, metavar="번", help="누르는 횟수 한도 (기본 200)")
+    sp.add_argument("--max-actions", type=int, default=200, metavar="번",
+                    help="누르기와 내리기를 합친 횟수 한도 (기본 200)")
+    sp.add_argument("--max-scrolls", type=int, default=8, metavar="번",
+                    help="화면 하나에서 아래로 내리는 횟수 한도 (기본 8, 0이면 내리지 않음)")
     sp.add_argument("--max-minutes", type=float, default=10, metavar="분", help="시간 한도 (기본 10분)")
     sp.add_argument("--yes", action="store_true", help="확인을 묻지 않고 시작")
     sp.add_argument("-v", "--verbose", action="store_true", help="누르는 것마다 한 줄씩 표시")

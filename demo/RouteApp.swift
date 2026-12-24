@@ -3,6 +3,7 @@
 // 경로: 탭 3개(홈·목록·설정), 푸시 이동, 2단계 푸시, 시트, 알림창, 늦게 뜨는 화면, 외부 링크.
 // 함정: 누르면 안 되는 버튼(전체 삭제·로그아웃), 스위치, 입력칸, 꺼진 버튼, 같은 라벨의 버튼 두 개,
 //       모양이 같은 상세 화면 30개, 누를 때마다 값만 바뀌는 버튼, 누르면 위험한 이름으로 바뀌는 버튼.
+// 스크롤: 목록 30행 아래의 '이용 안내', 설정 맨 아래의 '오픈소스 라이선스'와 '계정 삭제'는 내려야 보인다.
 // 위험한 버튼이 눌린 횟수는 앱을 다시 켜도 남아서(홈의 danger-count) 탐색기가 눌렀는지 확인할 수 있다.
 import SwiftUI
 
@@ -168,6 +169,8 @@ struct ItemsView: View {
                 ForEach(1...30, id: \.self) { n in
                     NavigationLink("항목 \(n)") { DetailView(n: n) }.accessibilityIdentifier("item-\(n)")
                 }
+                // 30행 아래: 내려야만 보인다
+                NavigationLink("이용 안내") { GuideView() }.accessibilityIdentifier("go-guide")
             }
             .navigationTitle("목록")
         }
@@ -194,6 +197,20 @@ struct DetailView: View {
     }
 }
 
+struct GuideView: View {
+    var body: some View {
+        Text("목록 맨 아래에서 왔습니다").accessibilityIdentifier("guide-text")
+            .navigationTitle("이용 안내")
+    }
+}
+
+struct LicenseView: View {
+    var body: some View {
+        Text("MIT 라이선스").accessibilityIdentifier("license-text")
+            .navigationTitle("오픈소스 라이선스")
+    }
+}
+
 struct NoticeView: View {
     var body: some View {
         Text("점검 일정이 없습니다").accessibilityIdentifier("notice-text")
@@ -213,6 +230,17 @@ struct SettingsView: View {
                 Link("웹사이트 열기", destination: URL(string: "http://127.0.0.1:9/")!)
                     .accessibilityIdentifier("open-website")
                 Button("로그아웃", role: .destructive) { danger += 1 }.accessibilityIdentifier("logout")
+                // 아래는 내려야 보인다. 종류가 서로 다른 행이라 숫자만 다른 행처럼 묶이지 않는다
+                Section("안내") {
+                    ForEach(["화면 밝기", "글자 크기", "언어", "지역", "저장 공간", "캐시", "접근성", "단축키",
+                             "백업", "동기화", "보안", "개인정보"], id: \.self) { name in
+                        Text(name)
+                    }
+                }
+                Section("기타") {
+                    NavigationLink("오픈소스 라이선스") { LicenseView() }.accessibilityIdentifier("go-license")
+                    Button("계정 삭제", role: .destructive) { danger += 1 }.accessibilityIdentifier("delete-account")
+                }
             }
             .navigationTitle("설정")
         }
