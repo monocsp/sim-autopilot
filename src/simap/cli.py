@@ -453,11 +453,17 @@ def cmd_do(args, ws, backend):
             screen = backend.screen(device["udid"])
             if fresh:
                 # 앱이 뜨는 데 시간이 걸린다. 앞에 있던 화면을 새 앱의 화면인 것처럼 돌려주지 않게 바뀔 때까지 기다린다
-                end = time.monotonic() + 5
-                while (screen.app, screen.elements) == (before.app, before.elements) and time.monotonic() < end:
-                    time.sleep(0.4)
-                    screen = backend.screen(device["udid"])
-                if (screen.app, screen.elements) == (before.app, before.elements):
+                # 바뀌는 도중의 화면도 걸러야 하므로, 처음과 다르면서 두 번 연달아 같게 읽힐 때까지 본다
+                key = lambda sc: (sc.app, sc.elements)
+                end = time.monotonic() + 6
+                while time.monotonic() < end:
+                    time.sleep(0.5)
+                    again = backend.screen(device["udid"])
+                    settled = key(again) == key(screen) and key(again) != key(before)
+                    screen = again
+                    if settled:
+                        break
+                if key(screen) == key(before):
                     _result(stale=True)
             _result(screen={"w": screen.w, "h": screen.h, "app": screen.app}, elements=_element_rows(screen))
     finally:
