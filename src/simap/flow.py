@@ -214,7 +214,7 @@ def label(step: dict) -> str:
     if kind == "long_press":
         return f"{step['seconds']:g}초 길게 누르기 {describe(step['target'])}"
     if kind == "type":
-        return f"입력 “{step['text']}”"
+        return "입력 “{}”".format(step["text"].replace("\n", "⏎"))
     if kind == "swipe":
         if "direction" in step:
             return f"{DIRECTION_KO[step['direction']]} 스와이프"
@@ -231,7 +231,9 @@ def label(step: dict) -> str:
     if kind == "sleep":
         return f"{step['seconds']:g}초 쉬기"
     if kind == "press":
-        return f"{step['button']} 버튼 누르기"
+        names = {"home": "홈 버튼", "lock": "잠금 버튼", "side-button": "측면 버튼", "siri": "Siri 버튼",
+                 "enter": "엔터 키", "escape": "Esc 키", "backspace": "지우기 키", "tab": "탭 키"}
+        return f"{names.get(step['button'], step['button'])} 누르기"
     if kind == "screenshot":
         return f"스크린샷 {step.get('name', '')}".strip()
     return kind

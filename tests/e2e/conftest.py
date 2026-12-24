@@ -45,7 +45,21 @@ def udid(backend):
 
 @pytest.fixture
 def cli(tmp_path, udid):
-    return Cli(tmp_path)
+    yield Cli(tmp_path)
+    # 테스트가 도중에 실패해도 백그라운드 실행이 남아 다음 시나리오의 기기를 붙잡지 않게 한다
+    import json
+    import time
+
+    runs = tmp_path / ".simap" / "runs"
+    left = []
+    for state_file in runs.glob("*/state.json") if runs.exists() else []:
+        if json.loads(state_file.read_text(encoding="utf-8")).get("status") in ("starting", "running", "stopping"):
+            (state_file.parent / "stop").write_text("now", encoding="utf-8")
+            left.append(state_file)
+    end = time.monotonic() + 15
+    while left and time.monotonic() < end:
+        left = [f for f in left if json.loads(f.read_text(encoding="utf-8")).get("status") in ("starting", "running", "stopping")]
+        time.sleep(0.3)
 
 
 @pytest.fixture
