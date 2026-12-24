@@ -144,7 +144,7 @@ def test_S12_백그라운드_루프의_상태를_보고_같은_기기_중복_실
 
     second = cli("start", "다른것")
     assert second.returncode == 1
-    assert "이미 '오래'" in second.stderr
+    assert "이미 실행 중인 것이 있습니다: '오래'" in second.stderr
 
     started = time.monotonic()
     stop = cli("stop", "오래", "--now")

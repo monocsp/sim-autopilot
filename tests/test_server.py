@@ -216,8 +216,15 @@ def test_실행_기록의_png_파일은_image_png로_내려준다(client, failed
     assert r.body.startswith(b"\x89PNG")
 
 
-@pytest.mark.parametrize("fname", ["fail-0001.json", "state.json", "snapshot.json", "events.jsonl", "flow.yaml"])
-def test_실행_기록에서_png가_아닌_파일은_거부한다(client, failed_run, ws, fname):
+def test_실패한_순간의_화면_요소_목록은_볼_수_있다(client, failed_run, ws):
+    r = client.get(f"/api/runs/{failed_run}/file/fail-0001.json")
+    assert r.status == 200
+    assert r.ctype.startswith("application/json")
+    assert any(el["id"] == "count-label" for el in r.json)
+
+
+@pytest.mark.parametrize("fname", ["state.json", "snapshot.json", "events.jsonl", "flow.yaml"])
+def test_실행_기록에서_스크린샷과_실패_요소_목록_말고는_거부한다(client, failed_run, ws, fname):
     assert (ws.run_dir(failed_run) / fname).exists()
     r = client.get(f"/api/runs/{failed_run}/file/{fname}")
     assert r.status == 400
@@ -499,8 +506,7 @@ def test_act_기기에서_루프가_도는_중이면_거부한다(client, backen
     try:
         r = client.post("/api/act", {"step": TAP_ADD})
         assert r.status == 400
-        assert "'밤샘 루프'" in r.error
-        assert "실행 중" in r.error
+        assert "'밤샘 루프' 실행이 끝나거나 멈출 때까지" in r.error
         assert backend.taps() == []
         assert client.state()["busy"] == "밤샘 루프"
         assert client.get("/api/elements").json["busy"] == "밤샘 루프"
@@ -855,7 +861,7 @@ def test_기기가_이미_쓰이는_중이면_루프를_시작하지_않는다(c
     finally:
         lock.release()
     assert r.status == 400
-    assert "Fake Phone에서는 이미 '먼저 온 루프'이(가) 실행 중입니다" in r.error
+    assert "Fake Phone에는 이미 실행 중인 것이 있습니다: '먼저 온 루프'" in r.error
     assert ws.runs() == []
     assert backend.taps() == []
 

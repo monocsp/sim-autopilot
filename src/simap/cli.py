@@ -99,8 +99,8 @@ def _run_foreground(ws: Workspace, backend, loop: Loop, flow=None, verbose=False
     holder = loopmod.DeviceLock(device["udid"], "").holder()
     if holder:
         raise SimapError(
-            f"{device['name']}에서는 이미 '{holder.get('owner', '다른 실행')}'이(가) 실행 중입니다. "
-            f"끝나기를 기다리거나 `simap stop {holder.get('owner', '루프이름')}`으로 먼저 멈추세요"
+            f"{device['name']}에는 이미 실행 중인 것이 있습니다: '{holder.get('owner', '다른 실행')}'. "
+            f"끝나기를 기다리거나 `simap stop {holder.get('owner', '루프이름')}` 명령으로 먼저 멈추세요"
         )
     if not flow.steps:
         raise SimapError(f"'{flow.name}' 플로우에 스텝이 없습니다")
@@ -169,6 +169,30 @@ def _ask(prompt: str, default: str = "") -> str:
     return answer or default
 
 
+def _ask_number(prompt: str, default: str, *, whole: bool = False, low: float = 0) -> float | int:
+    """숫자가 아니거나 범위를 벗어나면 그 질문만 다시 묻는다."""
+    while True:
+        answer = _ask(prompt, default)
+        try:
+            value = int(answer) if whole else float(answer)
+        except ValueError:
+            value = None
+        if value is not None and value >= low:
+            return value
+        kind = "정수" if whole else "숫자"
+        print(f"  {low:g} 이상의 {kind}를 입력하세요")
+
+
+def _ask_choice(prompt: str, options: list[str], default: int = 1) -> int:
+    for i, text in enumerate(options, 1):
+        print(f"  {i}. {text}")
+    while True:
+        answer = _ask(prompt, str(default))
+        if answer.isdigit() and 1 <= int(answer) <= len(options):
+            return int(answer)
+        print(f"  1에서 {len(options)} 사이의 번호를 입력하세요")
+
+
 def _ask_loop(ws: Workspace, args) -> Loop:
     """빠진 항목만 물어서 루프를 만든다."""
     flows = ws.flow_names()
@@ -177,32 +201,51 @@ def _ask_loop(ws: Workspace, args) -> Loop:
     flow = args.flow
     if not flow:
         print("어떤 플로우를 반복할까요?")
-        for i, name in enumerate(flows, 1):
-            print(f"  {i}. {name}")
-        pick = _ask("번호나 이름", "1")
-        flow = flows[int(pick) - 1] if pick.isdigit() and 1 <= int(pick) <= len(flows) else pick
+        flow = flows[_ask_choice("번호", flows) - 1]
     ws.load_flow(flow)
     has_rule = args.times is not None or args.until_visible or args.until_gone or args.max_minutes is not None
     if not has_rule:
         print("어떻게 반복할까요?")
-        print("  1. 정한 횟수만큼")
-        print("  2. 화면에 어떤 요소가 보일 때까지")
-        print("  3. 정한 시간 동안 계속")
-        mode = _ask("번호", "1")
-        if mode == "2":
-            args.until_visible = _ask("보이면 멈출 요소 (라벨 또는 id=값)")
-            args.times = int(_ask("최대 몇 번까지 시도할까요", "50"))
-        elif mode == "3":
-            args.max_minutes = float(_ask("몇 분 동안", "10"))
+        mode = _ask_choice("번호", [
+            "정한 횟수만큼",
+            "화면에 어떤 요소가 보일 때까지",
+            "화면에서 어떤 요소가 사라질 때까지",
+            "정한 시간 동안 계속",
+        ])
+        if mode in (2, 3):
+            what = "보이면" if mode == 2 else "사라지면"
+            while True:
+                element = _ask(f"{what} 멈출 요소 (라벨, 또는 id=값)")
+                if element:
+                    break
+                print("  요소의 라벨이나 id=값을 입력하세요")
+            setattr(args, "until_visible" if mode == 2 else "until_gone", element)
+            args.times = _ask_number("최대 몇 번까지 시도할까요", "50", whole=True, low=1)
+        elif mode == 4:
+            args.max_minutes = _ask_number("몇 분 동안", "10", low=0.1)
         else:
-            args.times = int(_ask("몇 번", "10"))
+            args.times = _ask_number("몇 번", "10", whole=True, low=1)
         if args.pause is None:
-            args.pause = float(_ask("회차 사이에 몇 초 쉴까요", "0"))
-    name = args.name or _ask("루프 이름", f"{flow}-반복")
-    return _loop_from_args(args, name, flow)
+            args.pause = _ask_number("한 회차가 끝나면 몇 초 쉴까요", "0")
+        if not args.keep_going:
+            print("회차가 실패하면 어떻게 할까요?")
+            args.keep_going = _ask_choice("번호", ["루프를 멈춤", "기록만 남기고 다음 회차로 넘어감"]) == 2
+    while True:
+        name = args.name or _ask("루프 이름", f"{flow}-반복")
+        try:
+            loop = _loop_from_args(args, name, flow)
+        except SimapError as e:
+            if args.name:
+                raise
+            print(f"  {e}")
+            continue
+        if name in ws.loops() and not args.name:
+            print(f"  '{name}' 루프가 이미 있습니다. 다른 이름을 입력하세요")
+            continue
+        return loop
 
 
-# 명령들 ---------------------------------------------------------------
+# 명령
 
 def cmd_setup(args, ws, backend):
     path = find_axe() or install_axe()
@@ -213,7 +256,7 @@ def cmd_setup(args, ws, backend):
 def cmd_doctor(args, ws, backend):
     ok = True
     axe = find_axe()
-    print(f"{'✓' if axe else '✗'} AXe {AXE_VERSION if axe else '없음 — `simap setup`으로 설치하세요'}")
+    print(f"{'✓' if axe else '✗'} AXe {AXE_VERSION if axe else '없음. `simap setup`으로 설치하세요'}")
     ok &= bool(axe)
     try:
         devices = backend.devices()
@@ -377,7 +420,7 @@ def cmd_run(args, ws, backend):
     if external and args.save_as:
         raise SimapError(
             f"루프는 작업 폴더의 flows 폴더에 있는 플로우만 가리킬 수 있습니다. "
-            f"먼저 {args.flow}을(를) {ws.flows_dir}에 넣으세요"
+            f"먼저 {args.flow} 파일을 {ws.flows_dir}에 넣으세요"
         )
     loop = _loop_from_args(args, args.save_as or "바로 실행", flow.name)
     if args.save_as:
@@ -473,7 +516,7 @@ def cmd_loop_edit(args, ws, backend):
 def cmd_loop_copy(args, ws, backend):
     src = ws.get_loop(args.name)
     ws.save_loop(replace(src, name=flowmod.check_name(args.new_name, "루프 이름")), replace=False)
-    print(f"'{args.name}'을(를) '{args.new_name}'(으)로 복제했습니다")
+    print(f"'{args.name}' 루프를 복제해 '{args.new_name}' 루프를 만들었습니다")
     return 0
 
 
@@ -560,6 +603,13 @@ def _add_rule_options(p, *, editing: bool = False):
 
 
 class _Parser(argparse.ArgumentParser):
+    def __init__(self, *args, **kwargs):
+        kwargs.setdefault("add_help", False)
+        super().__init__(*args, **kwargs)
+        self._positionals.title = "인자"
+        self._optionals.title = "옵션"
+        self.add_argument("-h", "--help", action="help", help="이 도움말 보기")
+
     def error(self, message):
         message = re.sub(r",? ?'?_exec'?", "", message).replace("명령: ", "")
         message = message.replace("invalid choice:", "없는 명령").replace("choose from", "쓸 수 있는 명령:")
@@ -609,8 +659,8 @@ def build_parser() -> argparse.ArgumentParser:
     sp = add("flow", cmd_flow, "플로우 보기·지우기")
     fsub = sp.add_subparsers(dest="action", metavar="동작", required=True)
     fsub.add_parser("list", help="플로우 목록")
-    fsub.add_parser("show", help="스텝 보기").add_argument("name")
-    fsub.add_parser("rm", help="지우기").add_argument("name")
+    fsub.add_parser("show", help="스텝 보기").add_argument("name", metavar="플로우이름")
+    fsub.add_parser("rm", help="지우기").add_argument("name", metavar="플로우이름")
 
     sp = add("run", cmd_run, "플로우를 바로 실행 (기본 1회)")
     sp.add_argument("flow", metavar="플로우", help="플로우 이름이나 YAML 파일 경로")
@@ -631,15 +681,15 @@ def build_parser() -> argparse.ArgumentParser:
     sp.add_argument("--flow", metavar="플로우")
     _add_rule_options(sp)
     ladd("list", cmd_loop_list, "루프와 최근 실행 상태")
-    ladd("show", cmd_loop_show, "루프 설정과 최근 실행 기록").add_argument("name")
+    ladd("show", cmd_loop_show, "루프 설정과 최근 실행 기록").add_argument("name", metavar="루프이름")
     sp = ladd("edit", cmd_loop_edit, "루프 설정 고치기 (준 옵션만 바뀜)")
-    sp.add_argument("name")
-    sp.add_argument("--flow", metavar="플로우")
+    sp.add_argument("name", metavar="루프이름")
+    sp.add_argument("--flow", metavar="플로우", help="반복할 플로우")
     _add_rule_options(sp, editing=True)
     sp = ladd("copy", cmd_loop_copy, "루프 복제")
-    sp.add_argument("name")
+    sp.add_argument("name", metavar="루프이름")
     sp.add_argument("new_name", metavar="새이름")
-    ladd("rm", cmd_loop_rm, "루프 지우기").add_argument("name")
+    ladd("rm", cmd_loop_rm, "루프 지우기").add_argument("name", metavar="루프이름")
 
     for parent, prefix in ((lsub, ""), (sub, "")):
         sp = parent.add_parser("start", help="루프 시작", description="루프 시작. Ctrl-C 한 번은 이번 회차 뒤에, 두 번은 바로 멈춤")
