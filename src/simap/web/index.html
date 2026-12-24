@@ -1,0 +1,891 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>simap</title>
+<style>
+:root {
+  --bg: #f6f6f4; --panel: #ffffff; --line: #dcdcd6; --text: #1c1d1f; --muted: #5d6068;
+  --accent: #0a5fb4; --accent-text: #ffffff; --accent-soft: #e3eefa;
+  --ok: #17703a; --ok-soft: #e2f3e8; --bad: #b3261e; --bad-soft: #fbe6e4;
+  --warn: #8a5200; --warn-soft: #fbefd9; --radius: 8px;
+  color-scheme: light dark;
+}
+@media (prefers-color-scheme: dark) {
+  :root {
+    --bg: #17181a; --panel: #212326; --line: #3a3d42; --text: #ececec; --muted: #a4a8b0;
+    --accent: #6cb0f5; --accent-text: #0c1520; --accent-soft: #1d3247;
+    --ok: #6fd093; --ok-soft: #173524; --bad: #ff8a80; --bad-soft: #43201d;
+    --warn: #f0b860; --warn-soft: #3d2f15;
+  }
+}
+* { box-sizing: border-box; }
+body { margin: 0; font: 15px/1.5 -apple-system, BlinkMacSystemFont, "Apple SD Gothic Neo", "Pretendard", sans-serif;
+  background: var(--bg); color: var(--text); }
+h1, h2, h3, p { margin: 0; }
+button, input, select { font: inherit; color: inherit; }
+button { cursor: pointer; border: 1px solid var(--line); background: var(--panel); border-radius: 6px;
+  padding: 6px 12px; min-height: 34px; }
+button:hover:not(:disabled) { border-color: var(--accent); }
+button:disabled { opacity: .5; cursor: not-allowed; }
+button.primary { background: var(--accent); color: var(--accent-text); border-color: var(--accent); font-weight: 600; }
+button.danger { color: var(--bad); }
+button.quiet { border-color: transparent; background: transparent; padding: 4px 8px; min-height: 30px; }
+button.quiet:hover:not(:disabled) { background: var(--accent-soft); }
+:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+input[type=text], input[type=number], select { border: 1px solid var(--line); background: var(--panel);
+  border-radius: 6px; padding: 6px 8px; min-height: 34px; min-width: 0; }
+label { font-size: 13px; color: var(--muted); display: block; margin-bottom: 4px; }
+.muted { color: var(--muted); }
+.small { font-size: 13px; }
+.row { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
+.grow { flex: 1; }
+
+header { display: flex; align-items: center; gap: 16px; padding: 10px 20px; background: var(--panel);
+  border-bottom: 1px solid var(--line); flex-wrap: wrap; }
+header h1 { font-size: 17px; letter-spacing: -.01em; }
+nav { display: flex; gap: 4px; }
+nav button { border-color: transparent; background: transparent; }
+nav button[aria-current=page] { background: var(--accent-soft); color: var(--accent); font-weight: 600; }
+#banner { padding: 8px 20px; background: var(--warn-soft); color: var(--warn); border-bottom: 1px solid var(--line); }
+
+main { padding: 20px; max-width: 1240px; margin: 0 auto; }
+.build { display: grid; grid-template-columns: minmax(260px, 340px) minmax(320px, 1fr); gap: 24px; align-items: start; }
+@media (max-width: 760px) { .build { grid-template-columns: 1fr; } }
+.panel { background: var(--panel); border: 1px solid var(--line); border-radius: var(--radius); padding: 16px; }
+.panel h2 { font-size: 15px; margin-bottom: 12px; }
+
+.phone-wrap { position: relative; }
+.phone { position: relative; border: 1px solid var(--line); border-radius: 22px; overflow: hidden; background: #000;
+  touch-action: none; user-select: none; }
+.phone img { display: block; width: 100%; height: auto; pointer-events: none; }
+.phone .empty { aspect-ratio: 402 / 874; display: grid; place-items: center; color: #bbb; padding: 24px; text-align: center; }
+#overlay { position: absolute; inset: 0; }
+body.acting .phone { cursor: progress; }
+body.acting .phone::after { content: "동작을 보내는 중…"; position: absolute; left: 50%; top: 10px; transform: translateX(-50%);
+  background: rgba(0, 0, 0, .75); color: #fff; font-size: 13px; padding: 3px 10px; border-radius: 12px; white-space: nowrap; }
+.el { position: absolute; padding: 0; min-height: 0; border: 1px solid transparent; background: transparent; border-radius: 3px;
+  pointer-events: none; }
+.el.hover, .el:focus-visible, .el.picked { border-color: #ffb000; background: rgba(255, 176, 0, .22); outline: none; }
+.el.picked { border-width: 2px; }
+.hint { margin-top: 8px; }
+.tools { margin-top: 12px; display: grid; gap: 10px; }
+.popover { position: absolute; z-index: 5; left: calc(100% + 10px); width: 250px; }
+@media (max-width: 1100px) { .popover { position: static; width: auto; margin-top: 12px; } }
+.popover .panel { box-shadow: 0 6px 24px rgba(0, 0, 0, .18); }
+.popover h3 { font-size: 14px; word-break: break-all; }
+.popover .actions { display: grid; gap: 6px; margin-top: 10px; }
+.popover .actions button { text-align: left; }
+.popover .others { margin-top: 12px; padding-top: 10px; border-top: 1px solid var(--line); }
+.popover .others button { display: block; width: 100%; text-align: left; margin-top: 4px; }
+.note { font-size: 13px; padding: 6px 8px; border-radius: 6px; background: var(--warn-soft); color: var(--warn); margin-top: 8px; }
+
+.fields { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; margin-bottom: 14px; }
+@media (max-width: 520px) { .fields { grid-template-columns: 1fr; } }
+.fields input, .fields select { width: 100%; }
+ol.steps { list-style: none; margin: 0; padding: 0; display: grid; gap: 6px; }
+ol.steps li { display: flex; align-items: center; gap: 8px; border: 1px solid var(--line); border-radius: 6px; padding: 4px 6px 4px 10px; }
+ol.steps li.running { border-color: var(--accent); background: var(--accent-soft); }
+ol.steps li.ok { border-color: var(--ok); }
+ol.steps li.fail { border-color: var(--bad); background: var(--bad-soft); }
+ol.steps .num { color: var(--muted); font-variant-numeric: tabular-nums; min-width: 20px; }
+ol.steps .text { flex: 1; word-break: break-all; }
+.tag { font-size: 12px; padding: 1px 6px; border-radius: 10px; background: var(--warn-soft); color: var(--warn); white-space: nowrap; }
+.empty-steps { border: 1px dashed var(--line); border-radius: 6px; padding: 18px; color: var(--muted); }
+.result { margin-top: 12px; padding: 8px 10px; border-radius: 6px; }
+.result.ok { background: var(--ok-soft); color: var(--ok); }
+.result.fail { background: var(--bad-soft); color: var(--bad); }
+.result.info { background: var(--accent-soft); color: var(--accent); }
+.footer { margin-top: 16px; padding-top: 14px; border-top: 1px solid var(--line); }
+
+.loops-head { display: flex; align-items: center; justify-content: space-between; margin-bottom: 16px; gap: 12px; flex-wrap: wrap; }
+.loops-head h2 { font-size: 18px; }
+.cards { display: grid; gap: 12px; }
+.card h3 { font-size: 16px; }
+.card .top { display: flex; align-items: baseline; gap: 10px; flex-wrap: wrap; }
+.pill { font-size: 12px; font-weight: 600; padding: 2px 8px; border-radius: 10px; background: var(--line); white-space: nowrap; }
+.pill.running, .pill.starting, .pill.stopping { background: var(--accent-soft); color: var(--accent); }
+.pill.done { background: var(--ok-soft); color: var(--ok); }
+.pill.failed, .pill.crashed, .pill.exhausted { background: var(--bad-soft); color: var(--bad); }
+.bar { height: 6px; background: var(--line); border-radius: 3px; overflow: hidden; margin: 10px 0 6px; }
+.bar > div { height: 100%; background: var(--accent); }
+.card .buttons { margin-top: 12px; }
+.failure { margin-top: 10px; padding: 8px 10px; border-radius: 6px; background: var(--bad-soft); color: var(--bad); }
+.failure a { color: inherit; }
+.log { margin-top: 10px; max-height: 240px; overflow: auto; border: 1px solid var(--line); border-radius: 6px; padding: 8px 10px;
+  font: 12.5px/1.6 ui-monospace, "SF Mono", Menlo, monospace; white-space: pre-wrap; }
+
+dialog { border: 1px solid var(--line); border-radius: 10px; background: var(--panel); color: var(--text); padding: 0;
+  width: min(560px, calc(100vw - 32px)); }
+dialog::backdrop { background: rgba(0, 0, 0, .4); }
+dialog form { padding: 20px; display: grid; gap: 14px; }
+dialog h2 { font-size: 17px; }
+.seg { display: flex; border: 1px solid var(--line); border-radius: 6px; overflow: hidden; }
+.seg label { flex: 1; margin: 0; text-align: center; padding: 7px 8px; cursor: pointer; color: var(--text); font-size: 14px; }
+.seg input { position: absolute; opacity: 0; }
+.seg label:has(input:checked) { background: var(--accent); color: var(--accent-text); font-weight: 600; }
+.seg label:has(input:focus-visible) { outline: 2px solid var(--accent); outline-offset: -2px; }
+.inline { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
+.inline input[type=number] { width: 90px; }
+.summary { padding: 10px 12px; background: var(--accent-soft); border-radius: 6px; }
+.error { color: var(--bad); }
+#toast { position: fixed; left: 50%; bottom: 24px; transform: translateX(-50%); background: var(--text); color: var(--bg);
+  padding: 10px 16px; border-radius: 8px; max-width: min(640px, calc(100vw - 32px)); z-index: 20; }
+#toast.bad { background: var(--bad); color: #fff; }
+[hidden] { display: none !important; }
+</style>
+</head>
+<body>
+<header>
+  <h1>simap</h1>
+  <nav aria-label="화면">
+    <button id="nav-build" aria-current="page">플로우 만들기</button>
+    <button id="nav-loops">루프</button>
+  </nav>
+  <span class="grow"></span>
+  <label for="device" style="margin:0">시뮬레이터</label>
+  <select id="device"></select>
+</header>
+<div id="banner" role="status" hidden></div>
+
+<main>
+  <section id="view-build" class="build">
+    <div>
+      <div class="phone-wrap">
+        <div class="phone" id="phone">
+          <img id="shot" alt="시뮬레이터 화면" hidden>
+          <div class="empty" id="shot-empty">시뮬레이터 화면을 불러오는 중…</div>
+          <div id="overlay"></div>
+        </div>
+        <div class="popover" id="popover" hidden></div>
+      </div>
+      <p class="hint small muted">요소를 누르면 할 동작을 고를 수 있습니다. 화면을 끌면 스와이프합니다.</p>
+      <div class="tools">
+        <label class="row" style="color:var(--text);font-size:14px;margin:0">
+          <input type="checkbox" id="record" checked> 조작을 스텝으로 기록
+        </label>
+        <div class="row" role="group" aria-label="스와이프">
+          <button data-swipe="up" aria-label="위로 스와이프">↑</button>
+          <button data-swipe="down" aria-label="아래로 스와이프">↓</button>
+          <button data-swipe="left" aria-label="왼쪽으로 스와이프">←</button>
+          <button data-swipe="right" aria-label="오른쪽으로 스와이프">→</button>
+          <button id="home">홈 버튼</button>
+        </div>
+        <form class="row" id="type-form">
+          <input type="text" id="type-text" class="grow" placeholder="입력할 글자" aria-label="입력할 글자">
+          <button>글자 입력</button>
+        </form>
+      </div>
+    </div>
+
+    <div class="panel">
+      <div class="fields">
+        <div>
+          <label for="flow-pick">플로우</label>
+          <select id="flow-pick"></select>
+        </div>
+        <div>
+          <label for="flow-name">이름</label>
+          <input type="text" id="flow-name" placeholder="예: 새로고침" maxlength="60">
+        </div>
+        <div style="grid-column: 1 / -1">
+          <label for="flow-app">앱</label>
+          <div class="row">
+            <select id="flow-app" class="grow"></select>
+            <button id="add-launch">앱 실행 스텝 추가</button>
+          </div>
+        </div>
+      </div>
+
+      <h2>스텝 <span class="muted small" id="step-count"></span></h2>
+      <ol class="steps" id="steps"></ol>
+      <div class="empty-steps" id="steps-empty">
+        아직 스텝이 없습니다. 왼쪽 화면에서 요소를 누르면 여기에 순서대로 쌓입니다.
+      </div>
+      <div class="row" style="margin-top:10px">
+        <button class="quiet" id="add-sleep">+ 1초 쉬기</button>
+        <button class="quiet" id="add-shot">+ 스크린샷 찍기</button>
+      </div>
+      <div class="result" id="flow-result" role="status" hidden></div>
+
+      <div class="footer row">
+        <button id="run-flow">처음부터 실행해 보기</button>
+        <button id="stop-flow" hidden>멈추기</button>
+        <span class="grow"></span>
+        <button id="delete-flow" class="quiet danger" hidden>플로우 삭제</button>
+        <button id="save-flow" class="primary">저장</button>
+        <button id="loop-flow" hidden>이 플로우 반복 등록…</button>
+      </div>
+    </div>
+  </section>
+
+  <section id="view-loops" hidden>
+    <div class="loops-head">
+      <h2>루프</h2>
+      <button class="primary" id="new-loop">새 루프 등록</button>
+    </div>
+    <div class="cards" id="cards"></div>
+  </section>
+</main>
+
+<dialog id="loop-dialog" aria-labelledby="loop-title">
+  <form method="dialog" id="loop-form">
+    <h2 id="loop-title">새 루프 등록</h2>
+    <div>
+      <label for="lf-flow">반복할 플로우</label>
+      <select id="lf-flow" style="width:100%"></select>
+    </div>
+    <div>
+      <label id="lf-mode-label">반복 방식</label>
+      <div class="seg" role="radiogroup" aria-labelledby="lf-mode-label">
+        <label><input type="radio" name="mode" value="times" checked>횟수만큼</label>
+        <label><input type="radio" name="mode" value="until">조건이 될 때까지</label>
+        <label><input type="radio" name="mode" value="minutes">시간 동안</label>
+      </div>
+    </div>
+    <div class="inline" data-mode="times">
+      <input type="number" id="lf-times" min="1" max="100000" value="10" aria-label="반복 횟수"> 번 반복
+    </div>
+    <div data-mode="until" hidden>
+      <div class="inline">
+        <select id="lf-until-el" aria-label="조건이 되는 요소" style="flex:1;min-width:160px"></select>
+        <select id="lf-until-kind" aria-label="조건 종류">
+          <option value="visible">보일 때까지</option>
+          <option value="gone">사라질 때까지</option>
+        </select>
+      </div>
+      <input type="text" id="lf-until-text" placeholder="요소의 라벨 (예: 완료)" aria-label="요소의 라벨" style="width:100%;margin-top:8px" hidden>
+      <div class="inline" style="margin-top:8px">
+        최대 <input type="number" id="lf-until-max" min="1" max="100000" value="50" aria-label="최대 반복 횟수"> 번까지 시도
+      </div>
+      <p class="small muted" style="margin-top:6px">조건은 매 회차를 시작하기 전에 확인합니다. 이미 충족돼 있으면 한 번도 돌지 않고 끝납니다.</p>
+    </div>
+    <div class="inline" data-mode="minutes" hidden>
+      <input type="number" id="lf-minutes" min="0.1" max="10080" step="any" value="10" aria-label="실행 시간(분)"> 분 동안 계속 반복
+    </div>
+    <div class="inline">
+      한 회차가 끝나면 <input type="number" id="lf-pause" min="0" max="86400" step="any" value="0" aria-label="쉬는 시간(초)"> 초 쉬고 다음 회차 시작
+    </div>
+    <div>
+      <label for="lf-fail">회차가 실패하면</label>
+      <select id="lf-fail">
+        <option value="stop">루프를 멈춤</option>
+        <option value="continue">기록만 남기고 다음 회차로 넘어감</option>
+      </select>
+    </div>
+    <div>
+      <label for="lf-name">루프 이름</label>
+      <input type="text" id="lf-name" maxlength="60" style="width:100%">
+    </div>
+    <p class="summary" id="lf-summary"></p>
+    <p class="error" id="lf-error" role="alert" hidden></p>
+    <div class="row">
+      <button type="button" id="lf-cancel">취소</button>
+      <span class="grow"></span>
+      <button type="button" id="lf-save">저장</button>
+      <button type="button" id="lf-save-start" class="primary">저장하고 시작</button>
+    </div>
+  </form>
+</dialog>
+
+<div id="toast" role="status" aria-live="polite" hidden></div>
+
+<script>
+"use strict";
+const $ = (id) => document.getElementById(id);
+function h(tag, attrs, ...kids) {
+  const el = document.createElement(tag);
+  for (const [k, v] of Object.entries(attrs || {})) {
+    if (v === null || v === undefined || v === false) continue;
+    if (k === "class") el.className = v;
+    else if (k.startsWith("on")) el.addEventListener(k.slice(2), v);
+    else if (k === "hidden" || k === "disabled") el[k] = !!v;
+    else el.setAttribute(k, v);
+  }
+  for (const kid of kids.flat()) if (kid !== null && kid !== undefined && kid !== false) el.append(kid);
+  return el;
+}
+async function api(method, path, body) {
+  const res = await fetch("/api/" + path, {
+    method, headers: { "Content-Type": "application/json", "X-Simap": "1" },
+    body: body === undefined ? undefined : JSON.stringify(body),
+  });
+  const data = await res.json().catch(() => ({ error: "서버의 응답을 읽을 수 없습니다" }));
+  if (!res.ok) throw new Error(data.error || "요청이 실패했습니다");
+  return data;
+}
+let toastTimer;
+function toast(text, bad) {
+  const t = $("toast");
+  t.textContent = text; t.className = bad ? "bad" : ""; t.hidden = false;
+  clearTimeout(toastTimer);
+  toastTimer = setTimeout(() => { t.hidden = true; }, bad ? 7000 : 3000);
+}
+const fail = (e) => toast(e.message, true);
+const enc = encodeURIComponent;
+
+const S = {
+  state: null, view: "build", screen: null, acting: false,
+  flow: { name: "", original: null, app: "", steps: [], labels: [], tags: [], dirty: false },
+  stepStatus: {}, testRun: null, picked: null, openLogs: {}, logs: {},
+  editing: null, nameTouched: false,
+};
+
+// ───── 공통 상태 ─────
+async function refreshState() {
+  try {
+    S.state = await api("GET", "state");
+  } catch (e) { $("banner").hidden = false; $("banner").textContent = e.message; return; }
+  renderHeader();
+  if (S.view === "loops") renderLoops();
+  renderFlowPick();
+}
+function renderHeader() {
+  const st = S.state, dev = $("device");
+  const booted = st.devices.filter((d) => d.booted);
+  const want = JSON.stringify(st.devices.map((d) => [d.udid, d.booted])) + st.device;
+  if (dev.dataset.key !== want) {
+    dev.dataset.key = want;
+    dev.replaceChildren(
+      ...(st.device ? [] : [h("option", { value: "" }, booted.length ? "기기를 고르세요" : "켜진 기기 없음 — 골라서 켜기")]),
+      h("optgroup", { label: "켜져 있음" }, booted.map((d) => h("option", { value: d.udid }, `${d.name} · ${d.os}`))),
+      h("optgroup", { label: "꺼져 있음 (고르면 켭니다)" },
+        st.devices.filter((d) => !d.booted).map((d) => h("option", { value: d.udid }, `${d.name} · ${d.os}`))),
+    );
+    dev.value = st.device || "";
+  }
+  const banner = $("banner");
+  if (st.loops_error) { banner.hidden = false; banner.textContent = st.loops_error; }
+  else if (st.busy) { banner.hidden = false; banner.textContent = `‘${st.busy}’ 실행 중입니다. 끝나거나 멈출 때까지 이 기기는 직접 조작할 수 없습니다.`; }
+  else banner.hidden = true;
+}
+$("device").addEventListener("change", async (e) => {
+  if (!e.target.value) return;
+  toast("시뮬레이터를 준비하는 중… 꺼져 있었다면 1분쯤 걸립니다");
+  try { await api("POST", "device", { udid: e.target.value }); await refreshState(); await refreshScreen(); loadApps(); toast("준비됐습니다"); }
+  catch (err) { fail(err); }
+});
+function show(view) {
+  S.view = view;
+  $("view-build").hidden = view !== "build";
+  $("view-loops").hidden = view !== "loops";
+  $("nav-build").toggleAttribute("aria-current", view === "build");
+  $("nav-loops").toggleAttribute("aria-current", view === "loops");
+  if (view === "build") $("nav-build").setAttribute("aria-current", "page"); else $("nav-loops").setAttribute("aria-current", "page");
+  if (view === "loops") renderLoops(); else refreshScreen();
+}
+$("nav-build").onclick = () => show("build");
+$("nav-loops").onclick = () => show("loops");
+
+// ───── 화면과 요소 ─────
+async function refreshScreen() {
+  if (S.view !== "build" || !S.state || !S.state.device || S.dragging) return;
+  try {
+    const [els, blob] = await Promise.all([
+      api("GET", "elements"),
+      fetch("/api/screen.png?t=" + Date.now()).then((r) => { if (!r.ok) throw new Error("화면을 가져오지 못했습니다"); return r.blob(); }),
+    ]);
+    S.screen = els;
+    const img = $("shot"), old = img.src;
+    img.src = URL.createObjectURL(blob); img.hidden = false; $("shot-empty").hidden = true;
+    if (old) URL.revokeObjectURL(old);
+    renderOverlay();
+  } catch (e) {
+    $("shot").hidden = true; $("shot-empty").hidden = false; $("shot-empty").textContent = e.message;
+    $("overlay").replaceChildren();
+  }
+}
+function elName(el) { return el.label || el.value || el.id || el.type; }
+const TYPE_KO = { Button: "버튼", StaticText: "글자", TextField: "입력칸", SecureTextField: "비밀번호 입력칸", Image: "이미지",
+  RadioButton: "탭", Switch: "스위치", CheckBox: "체크박스", Cell: "목록 항목", Link: "링크", Slider: "슬라이더", Group: "묶음", Heading: "제목" };
+function renderOverlay() {
+  const sc = S.screen, ov = $("overlay");
+  const sorted = [...sc.elements].sort((a, b) => b.w * b.h - a.w * a.h);  // 작은 요소가 위에 오도록
+  ov.replaceChildren(...sorted.map((el) => Object.assign(h("button", {
+    class: "el" + (S.picked && sameEl(S.picked, el) ? " picked" : ""), type: "button",
+    style: `left:${el.x / sc.w * 100}%;top:${el.y / sc.h * 100}%;width:${el.w / sc.w * 100}%;height:${el.h / sc.h * 100}%`,
+    "aria-label": `${TYPE_KO[el.type] || el.type} ${elName(el)}`, title: `${TYPE_KO[el.type] || el.type} · ${el.selector_text}`,
+    onclick: (ev) => { if (ev.detail === 0) openPopover(el, []); },  // 키보드로 고를 때
+  }), { _el: el })));
+}
+// 누른 위치에 겹친 요소들. 누를 수 있는 종류를 먼저, 그 안에서는 작은 것을 먼저 고른다.
+const TAPPABLE = new Set(["Button", "RadioButton", "TextField", "SecureTextField", "Switch", "CheckBox", "Link", "Cell", "Slider"]);
+function elementsAt(fx, fy) {
+  const sc = S.screen; if (!sc) return [];
+  const x = fx * sc.w, y = fy * sc.h;
+  return sc.elements.filter((e) => x >= e.x && x <= e.x + e.w && y >= e.y && y <= e.y + e.h)
+    .sort((a, b) => (TAPPABLE.has(b.type) - TAPPABLE.has(a.type)) || (a.w * a.h - b.w * b.h));
+}
+function pickAt(fx, fy) {
+  const found = elementsAt(fx, fy);
+  if (found.length) return openPopover(found[0], found.slice(1));
+  const point = [Math.round(fx * 1000) / 1000, Math.round(fy * 1000) / 1000];
+  openPopover({ type: "빈 곳", label: `${point[0]}, ${point[1]}`, x: fx * S.screen.w, y: fy * S.screen.h, w: 0, h: 0,
+    selector: { point }, selector_text: `좌표 ${point[0]}, ${point[1]}`, stability: "point" }, []);
+}
+const sameEl = (a, b) => a.x === b.x && a.y === b.y && a.w === b.w && a.h === b.h && a.label === b.label && a.id === b.id;
+
+function closePopover() { S.picked = null; $("popover").hidden = true; document.querySelectorAll(".el.picked").forEach((n) => n.classList.remove("picked")); }
+function openPopover(el, others) {
+  S.picked = el;
+  renderOverlay();
+  const pop = $("popover"), sc = S.screen;
+  const phoneH = $("phone").clientHeight;
+  pop.style.top = Math.max(0, Math.min(el.y / sc.h * phoneH, phoneH - 340)) + "px";
+  const text = el.label || el.value;
+  const act = (name, step, primary) => h("button", { type: "button", class: primary ? "primary" : "", onclick: () => perform(step) }, name);
+  const notes = { order: "같은 요소가 여러 개라 순번으로 가리킵니다. 화면 구성이 바뀌면 다른 요소를 누를 수 있습니다.",
+    point: "식별할 정보가 없어 좌표로 가리킵니다. 기기 크기나 화면 구성이 바뀌면 깨집니다." };
+  pop.replaceChildren(h("div", { class: "panel" },
+    h("div", { class: "row" }, h("h3", { class: "grow" }, `${TYPE_KO[el.type] || el.type} · ${elName(el)}`),
+      h("button", { type: "button", class: "quiet", "aria-label": "닫기", onclick: closePopover }, "✕")),
+    h("p", { class: "small muted" }, el.selector_text),
+    notes[el.stability] && h("p", { class: "note" }, notes[el.stability]),
+    h("div", { class: "actions" },
+      act("탭", { do: "tap", target: el.selector }, true),
+      act("길게 누르기", { do: "long_press", target: el.selector, seconds: 1 }),
+      el.stability !== "point" && act("나타날 때까지 대기", { do: "wait_visible", target: el.selector }),
+      el.stability !== "point" && act("사라질 때까지 대기 (기록만)", { do: "wait_gone", target: el.selector, _dry: true }),
+      el.stability !== "point" && text && act(`글자가 “${text}”인지 확인`, { do: "expect_text", target: el.selector, equals: text }),
+    ),
+    others && others.length > 0 && h("div", { class: "others" },
+      h("p", { class: "small muted" }, "같은 자리에 겹친 다른 요소"),
+      others.slice(0, 5).map((o) => h("button", { type: "button", class: "quiet small",
+        onclick: () => openPopover(o, [el, ...others.filter((x) => x !== o)]) }, `${TYPE_KO[o.type] || o.type} · ${elName(o)}`))),
+  ));
+  pop.hidden = false;
+  pop.querySelector(".actions button").focus();
+}
+document.addEventListener("keydown", (e) => { if (e.key === "Escape" && !$("popover").hidden) closePopover(); });
+
+// 끌어서 스와이프
+(() => {
+  const phone = $("phone"); let start = null;
+  const frac = (ev) => { const r = phone.getBoundingClientRect(); return [(ev.clientX - r.left) / r.width, (ev.clientY - r.top) / r.height]; };
+  phone.addEventListener("pointerdown", (ev) => { if (ev.button === 0) start = { p: frac(ev), x: ev.clientX, y: ev.clientY }; });
+  phone.addEventListener("pointermove", (ev) => {
+    if (start) { if (Math.hypot(ev.clientX - start.x, ev.clientY - start.y) > 24) S.dragging = true; return; }
+    const top = elementsAt(...frac(ev))[0];  // 누르면 고르게 될 요소를 미리 보여 준다
+    document.querySelectorAll(".el.hover").forEach((n) => n.classList.remove("hover"));
+    if (top) [...$("overlay").children].find((n) => n._el === top)?.classList.add("hover");
+  });
+  phone.addEventListener("pointerleave", () => document.querySelectorAll(".el.hover").forEach((n) => n.classList.remove("hover")));
+  window.addEventListener("pointerup", (ev) => {
+    if (!start) return;
+    const from = start.p, moved = Math.hypot(ev.clientX - start.x, ev.clientY - start.y); start = null; S.dragging = false;
+    if (moved <= 24) { if (S.screen && !S.acting) pickAt(...from); return; }
+    const clamp = (v) => Math.round(Math.max(0.02, Math.min(0.98, v)) * 1000) / 1000;
+    const to = frac(ev);
+    perform({ do: "swipe", from: from.map(clamp), to: to.map(clamp) });
+  });
+})();
+
+// 동작을 시뮬레이터에 보내고, 기록 중이면 스텝으로 쌓는다
+async function perform(step) {
+  if (S.acting) return;
+  const dry = !!step._dry; delete step._dry;
+  const record = $("record").checked;
+  if (dry && !record) return toast("기록을 켜야 추가할 수 있는 스텝입니다", true);
+  setActing(true); closePopover();
+  try {
+    const res = await api("POST", "act", { step, app: S.flow.app, dry });
+    if (record) addStep(res);
+    else toast(res.label);
+  } catch (e) { fail(e); }
+  finally { setActing(false); }
+  refreshScreen();
+  setTimeout(refreshScreen, 700);  // 화면 전환이 끝난 뒤 한 번 더
+}
+// 시뮬레이터가 동작을 처리하는 동안에는 다음 조작을 받지 않고, 그 사실을 화면에 보여 준다
+function setActing(on) {
+  S.acting = on;
+  document.body.classList.toggle("acting", on);
+  document.querySelectorAll(".tools button, #add-launch").forEach((b) => { b.disabled = on; });
+  $("phone").setAttribute("aria-busy", String(on));
+}
+document.querySelectorAll("[data-swipe]").forEach((b) => { b.onclick = () => perform({ do: "swipe", direction: b.dataset.swipe }); });
+$("home").onclick = () => perform({ do: "press", button: "home" });
+$("type-form").addEventListener("submit", (e) => {
+  e.preventDefault();
+  const text = $("type-text").value;
+  if (!text) return toast("입력할 글자를 적으세요", true);
+  perform({ do: "type", text }).then(() => { $("type-text").value = ""; });
+});
+
+// ───── 플로우 ─────
+function addStep(res) {
+  S.flow.steps.push(res.step); S.flow.labels.push(res.label); S.flow.tags.push(res.stability || null);
+  S.flow.dirty = true; S.stepStatus = {};
+  renderFlow();
+  $("steps").lastElementChild?.scrollIntoView({ block: "nearest" });
+}
+async function addDry(step) {
+  try { addStep(await api("POST", "act", { step, dry: true })); } catch (e) { fail(e); }
+}
+$("add-sleep").onclick = () => addDry({ do: "sleep", seconds: 1 });
+$("add-shot").onclick = () => addDry({ do: "screenshot" });
+$("add-launch").onclick = () => {
+  if (!S.flow.app) return toast("먼저 앱을 고르세요", true);
+  perform({ do: "launch" });
+};
+function renderFlow() {
+  const f = S.flow, list = $("steps");
+  $("steps-empty").hidden = f.steps.length > 0;
+  $("step-count").textContent = f.steps.length ? `${f.steps.length}개` : "";
+  const tagText = { order: "순번", point: "좌표" };
+  list.replaceChildren(...f.steps.map((step, i) => h("li", { class: S.stepStatus[i] || "" },
+    h("span", { class: "num" }, String(i + 1)),
+    h("span", { class: "text" }, f.labels[i]),
+    tagText[f.tags[i]] && h("span", { class: "tag", title: "화면이 바뀌면 깨질 수 있는 스텝" }, tagText[f.tags[i]]),
+    h("button", { class: "quiet", title: "이 스텝만 실행", "aria-label": `${i + 1}번 스텝만 실행`, onclick: () => runOne(i) }, "▶"),
+    h("button", { class: "quiet", disabled: i === 0, "aria-label": `${i + 1}번 스텝 위로`, onclick: () => move(i, -1) }, "↑"),
+    h("button", { class: "quiet", disabled: i === f.steps.length - 1, "aria-label": `${i + 1}번 스텝 아래로`, onclick: () => move(i, 1) }, "↓"),
+    h("button", { class: "quiet danger", "aria-label": `${i + 1}번 스텝 삭제`, onclick: () => removeStep(i) }, "✕"),
+  )));
+  $("save-flow").textContent = f.dirty || !f.original ? "저장" : "저장됨";
+  $("save-flow").disabled = !f.dirty && !!f.original;
+  $("loop-flow").hidden = !f.original || f.dirty || !f.steps.length;
+  $("delete-flow").hidden = !f.original;
+  $("run-flow").disabled = !f.steps.length || !!S.testRun;
+}
+function move(i, d) {
+  const f = S.flow;
+  for (const arr of [f.steps, f.labels, f.tags]) { const [x] = arr.splice(i, 1); arr.splice(i + d, 0, x); }
+  f.dirty = true; S.stepStatus = {}; renderFlow();
+}
+let undo = null;
+function removeStep(i) {
+  const f = S.flow;
+  undo = { i, step: f.steps[i], label: f.labels[i], tag: f.tags[i] };
+  for (const arr of [f.steps, f.labels, f.tags]) arr.splice(i, 1);
+  f.dirty = true; S.stepStatus = {}; renderFlow();
+  const t = $("toast"); clearTimeout(toastTimer);
+  t.className = ""; t.hidden = false;
+  t.replaceChildren(`${i + 1}번 스텝을 지웠습니다 `, h("button", { class: "quiet", style: "color:inherit;text-decoration:underline", onclick: () => {
+    if (!undo) return;
+    f.steps.splice(undo.i, 0, undo.step); f.labels.splice(undo.i, 0, undo.label); f.tags.splice(undo.i, 0, undo.tag);
+    undo = null; t.hidden = true; renderFlow();
+  } }, "되돌리기"));
+  toastTimer = setTimeout(() => { t.hidden = true; undo = null; }, 6000);
+}
+async function runOne(i) {
+  if (S.acting) return;
+  setActing(true); S.stepStatus = { [i]: "running" }; renderFlow();
+  try { await api("POST", "act", { step: S.flow.steps[i], app: S.flow.app }); S.stepStatus = { [i]: "ok" }; }
+  catch (e) { S.stepStatus = { [i]: "fail" }; fail(e); }
+  finally { setActing(false); renderFlow(); refreshScreen(); }
+}
+function setResult(kind, text) {
+  const r = $("flow-result");
+  r.hidden = !text; r.className = "result " + (kind || ""); r.textContent = text || "";
+}
+function renderFlowPick() {
+  const pick = $("flow-pick"), names = S.state.flows.map((f) => f.name);
+  const key = names.join("\n");
+  if (pick.dataset.key !== key) {
+    pick.dataset.key = key;
+    pick.replaceChildren(h("option", { value: "" }, "새 플로우"), ...names.map((n) => h("option", { value: n }, n)));
+  }
+  pick.value = S.flow.original || "";
+}
+$("flow-pick").addEventListener("change", async (e) => {
+  if (S.flow.dirty && S.flow.steps.length && !confirm("저장하지 않은 스텝이 있습니다. 버리고 다른 플로우를 열까요?")) { renderFlowPick(); return; }
+  if (!e.target.value) return newFlow();
+  try { loadFlow(await api("GET", "flows/" + enc(e.target.value))); } catch (err) { fail(err); renderFlowPick(); }
+});
+function newFlow() {
+  S.flow = { name: "", original: null, app: S.flow.app, steps: [], labels: [], tags: [], dirty: false };
+  $("flow-name").value = ""; S.stepStatus = {}; setResult(); renderFlow(); renderFlowPick();
+}
+function loadFlow(data) {
+  S.flow = { name: data.name, original: data.name, app: data.app || "", steps: data.steps, labels: data.labels,
+    tags: data.steps.map((s) => s.target ? stabilityOf(s.target) : null), dirty: false };
+  $("flow-name").value = data.name; setApp(S.flow.app); S.stepStatus = {}; setResult(); renderFlow(); renderFlowPick();
+}
+const stabilityOf = (t) => t.point ? "point" : t.nth ? "order" : null;
+$("flow-name").addEventListener("input", (e) => { S.flow.name = e.target.value.trim(); S.flow.dirty = true; renderFlow(); });
+$("flow-app").addEventListener("change", (e) => { S.flow.app = e.target.value; S.flow.dirty = true; renderFlow(); });
+function setApp(bundle) {
+  const s = $("flow-app");
+  if (bundle && ![...s.options].some((o) => o.value === bundle)) s.append(h("option", { value: bundle }, bundle));
+  s.value = bundle || "";
+}
+async function loadApps() {
+  if (!S.state || !S.state.device) return;
+  try {
+    const { apps } = await api("GET", "apps");
+    $("flow-app").replaceChildren(h("option", { value: "" }, apps.length ? "앱 선택 안 함" : "설치된 앱 없음"),
+      ...apps.map((a) => h("option", { value: a.bundle }, `${a.name} (${a.bundle})`)));
+    setApp(S.flow.app);
+  } catch (e) { /* 기기가 없으면 목록을 비워 둔다 */ }
+}
+$("save-flow").onclick = async () => {
+  const f = S.flow;
+  if (!f.name) { $("flow-name").focus(); return toast("플로우 이름을 적으세요", true); }
+  if (!f.steps.length) return toast("스텝이 하나 이상 있어야 저장할 수 있습니다", true);
+  try {
+    const renamed = f.original && f.original !== f.name;
+    const data = await api("PUT", "flows/" + enc(f.name), { app: f.app, steps: f.steps, create: !f.original || renamed });
+    await refreshState(); loadFlow(data);
+    setResult("ok", renamed ? `‘${f.name}’ 이름으로 새로 저장했습니다. 원래 플로우 ‘${f.original}’도 그대로 있습니다.` : `저장했습니다: flows/${f.name}.yaml`);
+  } catch (e) { fail(e); }
+};
+$("delete-flow").onclick = async () => {
+  if (!confirm(`‘${S.flow.original}’ 플로우를 지울까요? 파일이 삭제됩니다.`)) return;
+  try { await api("DELETE", "flows/" + enc(S.flow.original)); await refreshState(); newFlow(); toast("지웠습니다"); } catch (e) { fail(e); }
+};
+$("loop-flow").onclick = () => { show("loops"); openLoopForm(null, S.flow.original); };
+
+$("run-flow").onclick = async () => {
+  const f = S.flow;
+  try {
+    const run = await api("POST", "flows/" + enc(f.name || "이름 없는 플로우") + "/run", { app: f.app, steps: f.steps });
+    S.testRun = { id: run.run_id, seen: 0 }; S.stepStatus = {}; setResult("info", "실행하는 중…");
+    $("stop-flow").hidden = false; renderFlow(); pollTestRun();
+  } catch (e) { fail(e); }
+};
+$("stop-flow").onclick = async () => { if (S.testRun) try { await api("POST", `runs/${S.testRun.id}/stop`, { mode: "now" }); } catch (e) { fail(e); } };
+async function pollTestRun() {
+  const t = S.testRun; if (!t) return;
+  let data;
+  try { data = await api("GET", `runs/${t.id}?after=${t.seen}`); } catch (e) { fail(e); S.testRun = null; renderFlow(); return; }
+  t.seen += data.events.length;
+  for (const ev of data.events) {
+    if (ev.kind === "step_start") S.stepStatus[ev.index] = "running";
+    if (ev.kind === "step_ok") S.stepStatus[ev.index] = "ok";
+    if (ev.kind === "step_fail") { S.stepStatus[ev.index] = "fail"; t.error = `${ev.index + 1}번 스텝에서 멈췄습니다: ${ev.error}`; }
+  }
+  const st = data.state;
+  if (["starting", "running", "stopping"].includes(st.status)) { renderFlow(); refreshScreen(); setTimeout(pollTestRun, 500); return; }
+  S.testRun = null; $("stop-flow").hidden = true;
+  if (st.status === "done") setResult("ok", `끝까지 실행됐습니다 (스텝 ${S.flow.steps.length}개)`);
+  else if (st.status === "stopped") setResult("info", "멈췄습니다");
+  else setResult("fail", t.error || st.message || st.status_text);
+  renderFlow(); refreshScreen(); refreshState();
+}
+
+// ───── 루프 ─────
+const ACTIVE = ["starting", "running", "stopping"];
+function ago(ts) {
+  const s = Math.max(0, Date.now() / 1000 - ts);
+  if (s < 60) return "방금"; if (s < 3600) return `${Math.floor(s / 60)}분 전`;
+  if (s < 86400) return `${Math.floor(s / 3600)}시간 전`; return `${Math.floor(s / 86400)}일 전`;
+}
+function renderLoops() {
+  const st = S.state; if (!st) return;
+  const cards = $("cards");
+  if (!st.loops.length) {
+    cards.replaceChildren(h("div", { class: "panel" },
+      h("p", {}, "등록된 루프가 없습니다."),
+      h("p", { class: "muted", style: "margin-top:4px" }, st.flows.length
+        ? "‘새 루프 등록’을 눌러 플로우를 몇 번, 언제까지 반복할지 정하세요."
+        : "먼저 ‘플로우 만들기’에서 반복할 동작을 만들고 저장하세요.")));
+    return;
+  }
+  cards.replaceChildren(...st.loops.map(loopCard));
+}
+function loopCard(loop) {
+  const run = loop.run, active = run && ACTIVE.includes(run.status);
+  const kids = [h("div", { class: "top" }, h("h3", {}, loop.name),
+    run ? h("span", { class: "pill " + run.status }, run.status_text) : h("span", { class: "pill" }, "실행한 적 없음"),
+    h("span", { class: "muted small" }, `${loop.flow} 플로우`))];
+  kids.push(h("p", { class: "muted", style: "margin-top:4px" }, loop.rule));
+  if (run) {
+    const total = run.times ? `/${run.times}` : "";
+    let line = `${run.iteration}${total}회`;
+    if (run.failed) line += ` · 실패 ${run.failed}`;
+    if (active && run.step_label) line += ` · 지금 ${run.step_index + 1}/${run.step_total} ${run.step_label}`;
+    if (!active) line += ` · ${ago(run.ended || run.started)}`;
+    if (run.times) kids.push(h("div", { class: "bar", role: "progressbar", "aria-valuemin": 0, "aria-valuemax": run.times, "aria-valuenow": run.iteration, "aria-label": "진행" },
+      h("div", { style: `width:${Math.min(100, run.iteration / run.times * 100)}%` })));
+    kids.push(h("p", { class: "small", style: run.times ? "" : "margin-top:8px" }, line));
+    if (!active && run.message && run.status !== "failed") kids.push(h("p", { class: "small muted" }, run.message));
+    const last = run.failures[run.failures.length - 1];
+    if (last) kids.push(h("div", { class: "failure small" },
+      `${last.iteration}회차 ${last.step}번 스텝 ‘${last.label}’ 실패: ${last.error} `,
+      last.screenshot && h("a", { href: `/api/runs/${run.run_id}/file/${enc(last.screenshot)}`, target: "_blank", rel: "noopener" }, "실패한 화면 보기")));
+    else if (run.status === "failed" || run.status === "crashed") kids.push(h("div", { class: "failure small" }, run.message || run.status_text));
+  }
+  const buttons = active
+    ? [h("button", { disabled: run.status === "stopping", onclick: () => stopRun(run, "after") }, run.status === "stopping" ? "멈추는 중…" : "이번 회차 후 멈추기"),
+       h("button", { class: "danger", onclick: () => stopRun(run, "now") }, "지금 멈추기")]
+    : [h("button", { class: "primary", onclick: () => startLoop(loop) }, run ? "다시 시작" : "시작")];
+  buttons.push(h("span", { class: "grow" }),
+    run && h("button", { class: "quiet", "aria-expanded": String(!!S.openLogs[loop.name]), onclick: () => toggleLog(loop, run) }, S.openLogs[loop.name] ? "기록 닫기" : "기록 보기"),
+    h("button", { class: "quiet", onclick: () => openLoopForm(loop) }, "수정"),
+    h("button", { class: "quiet", onclick: () => copyLoop(loop) }, "복제"),
+    h("button", { class: "quiet danger", disabled: active, onclick: () => deleteLoop(loop) }, "삭제"));
+  kids.push(h("div", { class: "buttons row" }, buttons));
+  if (S.openLogs[loop.name]) kids.push(h("div", { class: "log", tabindex: "0", "aria-label": "실행 기록" }, S.logs[loop.name] || "불러오는 중…"));
+  return h("div", { class: "panel card" }, kids);
+}
+async function startLoop(loop) {
+  try { await api("POST", `loops/${enc(loop.name)}/start`); toast(`‘${loop.name}’ 시작했습니다`); await refreshState(); } catch (e) { fail(e); }
+}
+async function stopRun(run, mode) {
+  try { await api("POST", `runs/${run.run_id}/stop`, { mode }); toast(mode === "now" ? "지금 멈추는 중…" : "이번 회차가 끝나면 멈춥니다"); await refreshState(); } catch (e) { fail(e); }
+}
+async function copyLoop(loop) {
+  const name = prompt("복제한 루프의 이름", loop.name + " 사본");
+  if (!name) return;
+  try { await api("POST", `loops/${enc(loop.name)}/copy`, { new_name: name.trim() }); await refreshState(); toast("복제했습니다"); } catch (e) { fail(e); }
+}
+async function deleteLoop(loop) {
+  if (!confirm(`‘${loop.name}’ 루프를 지울까요? 플로우와 지난 실행 기록은 남습니다.`)) return;
+  try { await api("DELETE", "loops/" + enc(loop.name)); await refreshState(); toast("지웠습니다"); } catch (e) { fail(e); }
+}
+function eventLine(ev) {
+  const time = new Date(ev.t * 1000).toLocaleTimeString("ko-KR", { hour12: false });
+  const text = {
+    run_start: () => `시작 · ${ev.rule}`, iter_start: () => `${ev.iteration}회차 시작`,
+    step_ok: () => `  ✓ ${ev.label} (${ev.seconds}초)`, step_fail: () => `  ✗ ${ev.label}: ${ev.error}`,
+    iter_ok: () => `${ev.iteration}회차 성공 (${ev.seconds}초)`, iter_fail: () => `${ev.iteration}회차 실패`,
+    pause: () => `${ev.seconds}초 쉬는 중`, info: () => ev.text,
+    run_end: () => `끝 · ${ev.message || ""} (성공 ${ev.ok}, 실패 ${ev.failed})`,
+  }[ev.kind];
+  return text ? `${time}  ${text()}` : null;
+}
+async function loadLog(loop, run) {
+  try {
+    const data = await api("GET", `runs/${run.run_id}`);
+    S.logs[loop.name] = data.events.map(eventLine).filter(Boolean).slice(-300).join("\n") || "기록이 없습니다";
+  } catch (e) { S.logs[loop.name] = e.message; }
+}
+async function toggleLog(loop, run) {
+  S.openLogs[loop.name] = !S.openLogs[loop.name];
+  if (S.openLogs[loop.name]) await loadLog(loop, run);
+  renderLoops();
+}
+
+// 루프 등록 폼
+const mode = () => document.querySelector("input[name=mode]:checked").value;
+function untilSelector() {
+  const v = $("lf-until-el").value;
+  if (v === "__text") { const t = $("lf-until-text").value.trim(); return t ? { label: t } : null; }
+  return v ? JSON.parse(v) : null;
+}
+function formLoop() {
+  const m = mode(), num = (id) => { const v = $(id).value; return v === "" ? null : Number(v); };
+  const body = { flow: $("lf-flow").value, pause: num("lf-pause") || 0, on_fail: $("lf-fail").value };
+  if (m === "times") body.times = num("lf-times");
+  if (m === "minutes") body.max_minutes = num("lf-minutes");
+  if (m === "until") {
+    const s = untilSelector();
+    if (s) body.until = { [$("lf-until-kind").value]: s };
+    body.times = num("lf-until-max");
+  }
+  return body;
+}
+function describeForm() {
+  const b = formLoop(), m = mode();
+  let rule = "", short = "";
+  if (m === "times") { rule = `${b.times ?? "?"}번 반복합니다`; short = `${b.times ?? ""}회`; }
+  if (m === "minutes") { rule = `${b.max_minutes ?? "?"}분 동안 계속 반복합니다`; short = `${b.max_minutes ?? ""}분`; }
+  if (m === "until") {
+    const opt = $("lf-until-el").selectedOptions[0];
+    const what = $("lf-until-el").value === "__text" ? `“${$("lf-until-text").value.trim() || "?"}”` : (opt && opt.value ? opt.dataset.short : "?");
+    const kind = $("lf-until-kind").value === "visible" ? "보일" : "사라질";
+    rule = `${what} 요소가 ${kind} 때까지 반복합니다 (최대 ${b.times ?? "?"}번)`; short = `${what} ${kind} 때까지`;
+  }
+  const pause = b.pause ? ` 한 회차가 끝나면 ${b.pause}초 쉽니다.` : "";
+  const failText = b.on_fail === "continue" ? " 실패한 회차는 기록만 남기고 계속합니다." : " 한 번이라도 실패하면 멈춥니다.";
+  $("lf-summary").textContent = `‘${b.flow || "?"}’ 플로우를 ${rule}.${pause}${failText}`;
+  // 자동 이름에는 이름에 쓸 수 있는 글자만 남긴다 (따옴표나 #은 뺀다)
+  if (!S.nameTouched) $("lf-name").value = b.flow
+    ? `${b.flow} ${short}`.replace(/[^\p{L}\p{N}_ .\-]/gu, "").replace(/\s+/g, " ").trim().slice(0, 60) : "";
+}
+function syncMode() {
+  const m = mode();
+  document.querySelectorAll("[data-mode]").forEach((n) => { n.hidden = n.dataset.mode !== m; });
+  $("lf-until-text").hidden = $("lf-until-el").value !== "__text";
+  describeForm();
+}
+async function fillUntilElements(current) {
+  const s = $("lf-until-el");
+  const manual = () => h("option", { value: "__text" }, "라벨을 직접 입력…");
+  if (!current) s.replaceChildren(h("option", { value: "" }, "요소를 고르세요"), manual());  // 목록이 오기 전에도 직접 입력은 가능
+  const opts = [h("option", { value: "" }, "요소를 고르세요")];
+  const seen = new Set();
+  const add = (selector, text, group) => {
+    const key = JSON.stringify(selector); if (seen.has(key)) return; seen.add(key);
+    group.append(h("option", { value: key, "data-short": text }, text));
+  };
+  const onScreen = h("optgroup", { label: "지금 화면에 있는 요소" });
+  try {
+    const els = await api("GET", "elements");
+    for (const el of els.elements) if (el.stability !== "point") add(el.selector, `${el.selector_text}${el.label && !el.selector.label ? " “" + el.label + "”" : ""}`, onScreen);
+  } catch (e) { /* 기기가 없으면 직접 입력만 쓴다 */ }
+  if (current) { const g = h("optgroup", { label: "지금 설정" }); add(current.target, current.text, g); opts.push(g); }
+  if (onScreen.children.length) opts.push(onScreen);
+  opts.push(manual());
+  const chosen = s.value;  // 목록을 불러오는 사이에 사용자가 고른 값은 지키고
+  s.replaceChildren(...opts);
+  if (chosen && [...s.options].some((o) => o.value === chosen)) s.value = chosen;
+  else if (current) s.value = JSON.stringify(current.target);
+}
+async function openLoopForm(loop, flowName) {
+  const st = S.state;
+  if (!st.flows.length) { toast("먼저 ‘플로우 만들기’에서 플로우를 만들고 저장하세요", true); return; }
+  S.editing = loop ? loop.name : null; S.nameTouched = !!loop;
+  $("loop-title").textContent = loop ? `‘${loop.name}’ 수정` : "새 루프 등록";
+  $("lf-flow").replaceChildren(...st.flows.map((f) => h("option", { value: f.name }, `${f.name}${f.steps !== undefined ? ` (스텝 ${f.steps}개)` : ""}`)));
+  $("lf-flow").value = loop ? loop.flow : (flowName || st.flows[0].name);
+  const m = loop ? (loop.until ? "until" : loop.times ? "times" : "minutes") : "times";
+  document.querySelector(`input[name=mode][value=${m}]`).checked = true;
+  $("lf-times").value = loop && !loop.until && loop.times ? loop.times : 10;
+  $("lf-until-max").value = loop && loop.until && loop.times ? loop.times : 50;
+  $("lf-minutes").value = loop && loop.max_minutes ? loop.max_minutes : 10;
+  $("lf-pause").value = loop ? loop.pause : 0;
+  $("lf-fail").value = loop ? loop.on_fail : "stop";
+  $("lf-until-kind").value = loop && loop.until && loop.until.do === "wait_gone" ? "gone" : "visible";
+  $("lf-until-text").value = "";
+  $("lf-name").value = loop ? loop.name : "";
+  $("lf-error").hidden = true;
+  $("lf-save-start").hidden = !!(loop && loop.run && ACTIVE.includes(loop.run.status));
+  $("loop-dialog").showModal();
+  syncMode();  // 요소 목록을 불러오는 동안에도 이름과 요약이 비어 보이지 않게
+  await fillUntilElements(loop && loop.until ? { target: loop.until.target, text: loop.until_text.replace(/ (보일|사라질) 때까지$/, "") } : null);
+  syncMode();
+}
+$("loop-form").addEventListener("input", (e) => {
+  if (e.target.id === "lf-name") S.nameTouched = true;
+  $("lf-error").hidden = true;  // 고치기 시작하면 지난 오류는 치운다
+  syncMode();
+});
+$("lf-cancel").onclick = () => $("loop-dialog").close();
+async function saveLoop(thenStart) {
+  const body = formLoop(), name = $("lf-name").value.trim(), err = $("lf-error");
+  const say = (text, focus) => { err.textContent = text; err.hidden = false; if (focus) $(focus).focus(); };
+  err.hidden = true;
+  if (mode() === "until" && !body.until) return say("어떤 요소가 조건인지 고르세요", "lf-until-el");
+  if (!name) return say("루프 이름을 적으세요", "lf-name");
+  if (S.editing) body.rename_from = S.editing; else body.create = true;
+  try {
+    await api("PUT", "loops/" + enc(name), body);
+    $("loop-dialog").close();
+    if (thenStart) await api("POST", `loops/${enc(name)}/start`);
+    await refreshState(); show("loops");
+    toast(thenStart ? `‘${name}’ 저장하고 시작했습니다` : `‘${name}’ 저장했습니다`);
+  } catch (e) { say(e.message); await refreshState(); }
+}
+$("lf-save").onclick = () => saveLoop(false);
+$("lf-save-start").onclick = () => saveLoop(true);
+$("new-loop").onclick = () => openLoopForm(null);
+
+// ───── 시작 ─────
+window.addEventListener("beforeunload", (e) => { if (S.flow.dirty && S.flow.steps.length) e.preventDefault(); });
+(async () => {
+  await refreshState(); renderFlow(); await loadApps(); await refreshScreen();
+  setInterval(async () => {
+    if (document.hidden) return;
+    await refreshState();
+    if (S.view === "loops") for (const loop of S.state.loops) {
+      if (S.openLogs[loop.name] && loop.run && ACTIVE.includes(loop.run.status)) { await loadLog(loop, loop.run); renderLoops(); }
+    }
+    if (S.view === "build" && !S.acting && !S.testRun && $("popover").hidden) refreshScreen();
+  }, 1500);
+})();
+</script>
+</body>
+</html>
