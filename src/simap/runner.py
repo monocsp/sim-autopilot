@@ -13,8 +13,8 @@ from pathlib import Path
 from typing import Callable
 
 from . import selectors as sel
-from .errors import Ambiguous, Cancelled, NotFound, SimapError, StepFailed
-from .flow import DIRECTIONS, Flow, label
+from .errors import Ambiguous, Cancelled, Finished, NotFound, SimapError, StepFailed, TimedOut
+from .flow import DIRECTIONS, OPTIONAL_TIMEOUT, Flow, label
 
 
 class _NotYet(SimapError):
@@ -67,7 +67,7 @@ class Runner:
             except (NotFound, Ambiguous, _NotYet) as e:
                 last = e
             if self.clock() >= deadline:
-                raise SimapError(f"{last} ({timeout:g}초 기다림)")
+                raise TimedOut(f"{last} ({timeout:g}초 기다림)", missing=not isinstance(last, Ambiguous))
             self.pause(self.poll)
 
     def check(self, condition: dict) -> bool:
@@ -150,16 +150,24 @@ class Runner:
                     name = step.get("name") or f"step{i + 1}"
                     self.backend.screenshot(self.udid, str(shots_dir / f"shot-{tag}{name}.png"))
                 else:
-                    self.run_step(step, app=flow.app, timeout=flow.timeout)
+                    # 건너뛸 수 있는 스텝이 매 회차 오래 기다리지 않게 한다
+                    timeout = min(flow.timeout, OPTIONAL_TIMEOUT) if step.get("optional") else flow.timeout
+                    self.run_step(step, app=flow.app, timeout=timeout)
             except Cancelled:
                 raise
             except SimapError as e:
+                # 요소가 여러 개라 못 고른 경우는 설정이 틀린 것이므로 건너뛰지 않고 실패로 둔다
+                if step.get("optional") and isinstance(e, TimedOut) and e.missing:
+                    self.on_event({"kind": "step_skip", "index": i, "label": text, "reason": str(e)})
+                    continue
                 self.on_event({"kind": "step_fail", "index": i, "label": text, "error": str(e)})
                 raise StepFailed(i, text, str(e)) from e
             self.on_event(
                 {"kind": "step_ok", "index": i, "label": text,
                  "seconds": round(self.clock() - started, 2)}
             )
+            if step.get("on_success"):
+                raise Finished(i, text, step["on_success"])
 
     def capture(self, prefix: Path) -> dict:
         """실패 조사용으로 스크린샷과 화면 요소 목록을 남긴다. 실패해도 예외를 던지지 않는다."""

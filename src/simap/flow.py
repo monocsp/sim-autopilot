@@ -27,6 +27,13 @@ KINDS = (
     "wait_visible", "wait_gone", "expect_text", "sleep", "press", "screenshot",
 )
 TARGET_KINDS = ("tap", "long_press", "wait_visible", "wait_gone", "expect_text")
+# 요소를 가리키는 스텝에 붙이는 결과 처리.
+#   optional: true      요소가 없으면(조건이 안 맞으면) 회차를 실패시키지 않고 이 스텝을 건너뛴다
+#   on_success: done    이 스텝이 성공하면 남은 스텝과 회차를 돌지 않고 루프를 완료로 끝낸다
+#   on_success: stop    성공하면 루프를 중단으로 끝낸다
+OUTCOME_KEYS = ("optional", "on_success")
+ON_SUCCESS = ("done", "stop")
+OPTIONAL_TIMEOUT = 2.0  # 건너뛸 수 있는 스텝은 따로 적지 않으면 이만큼만 기다린다
 NAME_RE = re.compile(r"^[\w가-힣][\w가-힣 .\-]{0,59}$")
 
 
@@ -79,13 +86,13 @@ def parse_step(raw) -> dict:
         if value:
             step["app"] = value
     elif kind in ("tap", "wait_visible", "wait_gone"):
-        step["target"], opts = _split_target(value, ("timeout", "note"))
+        step["target"], opts = _split_target(value, ("timeout", "note", *OUTCOME_KEYS))
         step.update(opts)
     elif kind == "long_press":
-        step["target"], opts = _split_target(value, ("timeout", "note", "seconds"))
+        step["target"], opts = _split_target(value, ("timeout", "note", *OUTCOME_KEYS, "seconds"))
         step.update(opts)
     elif kind == "expect_text":
-        step["target"], opts = _split_target(value, ("timeout", "note", "equals", "contains"))
+        step["target"], opts = _split_target(value, ("timeout", "note", *OUTCOME_KEYS, "equals", "contains"))
         step.update(opts)
     elif kind == "type":
         step["text"] = value
@@ -117,7 +124,17 @@ def _validate(step: dict) -> dict:
         if "target" not in step:
             raise SimapError(f"{kind}에는 대상 요소가 필요합니다")
         step["target"] = normalize(step["target"])
-        allowed |= {"target", "timeout", "note"}
+        allowed |= {"target", "timeout", "note", *OUTCOME_KEYS}
+        if "optional" in step:
+            if not isinstance(step["optional"], bool):
+                raise SimapError("optional은 true나 false로 적습니다")
+            if not step["optional"]:
+                del step["optional"]
+        if "on_success" in step:
+            if step["on_success"] in (None, "", "next"):
+                del step["on_success"]
+            elif step["on_success"] not in ON_SUCCESS:
+                raise SimapError("on_success는 done(루프 완료)이나 stop(루프 중단)으로 적습니다")
         if "timeout" in step:
             step["timeout"] = _number(step["timeout"], "timeout", 0, 600)
         if "note" in step:  # 사람이 읽을 요소 이름. 실행에는 쓰지 않는다
@@ -214,7 +231,25 @@ def _target_text(step: dict) -> str:
     return f"‘{step['note']}’ {text}" if step.get("note") else text
 
 
+def outcome_text(step: dict) -> str:
+    parts = []
+    if step.get("optional"):
+        parts.append("안 되면 건너뜀")
+    if step.get("on_success"):
+        parts.append("성공하면 루프 완료" if step["on_success"] == "done" else "성공하면 루프 중단")
+    return f" ({', '.join(parts)})" if parts else ""
+
+
+def has_goal(flow) -> bool:
+    """성공하면 루프를 완료로 끝내는 스텝이 있는 플로우인지."""
+    return any(s.get("on_success") == "done" for s in flow.steps)
+
+
 def label(step: dict) -> str:
+    return _label(step) + outcome_text(step)
+
+
+def _label(step: dict) -> str:
     """스텝을 사람이 읽는 한 줄로 바꾼다."""
     kind = step["do"]
     if kind == "launch":

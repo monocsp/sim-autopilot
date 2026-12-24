@@ -178,3 +178,22 @@ def test_B05_Safari_주소창에_입력하고_엔터로_연_뒤_웹_버튼을_�
     assert not any("웹 버튼" in (el.label or "") for el in backend.screen(udid).elements), \
         "웹 요소가 목록에 나오기 시작했다면 이 시나리오와 README의 한계 설명을 고칠 것"
     shoot("b05-safari-web")
+
+
+def test_B06_설정_목록을_내리다가_항목이_나오면_눌러_들어가고_루프를_끝낸다(cli, backend, udid, shoot):
+    """보일 때까지 스와이프(B02)와 달리, 찾으면 누르는 동작까지 한 플로우에서 하고 그 성공으로 끝낸다."""
+    cli.flow(
+        "find",
+        "- tap: {id: com.apple.settings.privacyAndSecurity, optional: true, on_success: done, timeout: 1}\n"
+        "- swipe: up\n",
+        app=None,
+    )
+    r = cli("run", "find", "--times", "8", "-v")
+    assert r.returncode == 0, r.stdout + r.stderr
+    assert "건너뜀" in r.stdout and "성공으로 완료" in r.stdout
+    run = cli.latest_run()
+    assert run["status"] == "done" and 1 < run["iteration"] < 8
+    time.sleep(1)
+    labels = [el.label for el in backend.screen(udid).elements]
+    assert "개인정보 보호 및 보안" in labels and "일반" not in labels, "그 항목 화면으로 들어가 있어야 한다"
+    shoot("b06-found-and-entered")

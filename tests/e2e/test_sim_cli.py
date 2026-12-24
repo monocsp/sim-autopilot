@@ -195,3 +195,43 @@ def test_S15_루프를_고치고_복제하고_지운다(cli, fresh_app):
     assert cli("loop", "rm", "원본").returncode == 0
     listing = cli("ls").stdout
     assert "사본" in listing and "원본" not in listing
+
+
+def test_S16_끝내기_스텝이_성공한_회차에서_루프가_완료된다(cli, backend, fresh_app, shoot):
+    """매 회차 더하기를 누르고, '목표 달성'이 보이면 그 자리에서 완료한다. 안 보이는 회차는 건너뛴다."""
+    cli.flow(
+        "goal",
+        ADD_ONCE + "- wait_visible: {id: goal-label, optional: true, on_success: done, timeout: 1}\n",
+        app=None,
+    )
+    r = cli("run", "goal", "--times", "20", "-v")
+    assert r.returncode == 0, r.stdout + r.stderr
+    assert "건너뜀" in r.stdout
+    assert "■ 완료: 2번 스텝" in r.stdout and "성공으로 완료" in r.stdout
+    run = cli.latest_run()
+    assert run["status"] == "done" and run["iteration"] == 5 and run["failed"] == 0
+    assert label_of(backend, fresh_app, "count-label") == "횟수: 5"
+    shoot("s16-finished-by-step")
+
+
+def test_S17_끝내기_스텝이_끝내_성공하지_못하면_종료_코드로_알린다(cli, backend, fresh_app):
+    cli.flow(
+        "goal",
+        ADD_ONCE + "- wait_visible: {id: goal-label, optional: true, on_success: done, timeout: 1}\n",
+        app=None,
+    )
+    r = cli("run", "goal", "--times", "2")
+    assert r.returncode == 1
+    assert "끝내기 스텝이 성공하지 못했습니다" in r.stdout
+    assert label_of(backend, fresh_app, "count-label") == "횟수: 2"
+
+    # 성공하면 '중단'하는 스텝: 오류 화면 감시처럼 쓰는 경우
+    cli.flow(
+        "watch",
+        ADD_ONCE + "- wait_visible: {id: goal-label, optional: true, on_success: stop, timeout: 1}\n",
+        app=None,
+    )
+    r = cli("run", "watch", "--times", "20")
+    assert r.returncode == 130
+    assert "■ 중단: 2번 스텝" in r.stdout
+    assert label_of(backend, fresh_app, "count-label") == "횟수: 5"
