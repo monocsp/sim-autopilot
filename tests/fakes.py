@@ -21,6 +21,7 @@ class FakeBackend:
         ]
         self.fail_next: dict[str, str] = {}  # 메서드 이름 → 다음 호출에서 낼 오류 문구
         self.screen_calls = 0
+        self.app_name: str | None = None
 
     def _maybe_fail(self, name: str) -> None:
         if name in self.fail_next:
@@ -65,7 +66,7 @@ class FakeBackend:
         self._maybe_fail("screen")
         self.screen_calls += 1
         self.on_screen()
-        return Screen(w=self.w, h=self.h, elements=tuple(self.elements))
+        return Screen(w=self.w, h=self.h, elements=tuple(self.elements), app=self.app_name)
 
     def screenshot(self, udid, path):
         self._maybe_fail("screenshot")

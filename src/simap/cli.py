@@ -606,6 +606,101 @@ def cmd_loop_status(args, ws, backend):
     return 0
 
 
+def _print_map(doc: dict) -> None:
+    from . import explore
+
+    stats = doc["stats"]
+    print(f"{doc['app']} · 화면 {stats['screens']}개 · 탭 {stats['taps']}번 · {doc['stop_reason']}")
+    left = [f"{text} {stats.get(key, 0)}개" for key, text in (
+        ("skipped", "건너뜀"), ("external", "다른 앱으로 나감"), ("unreachable", "다시 가지 못함"),
+        ("pending", "아직 안 눌러 봄"), ("omitted", "비슷해서 생략")) if stats.get(key)]
+    if left:
+        print("누르지 않은 것: " + " · ".join(left))
+    for s in doc["screens"]:
+        print(f"\n{s['id']}  {s['title']}  ← {explore.path_text(doc, s)}")
+        for a in s["actions"]:
+            more = f" 외 비슷한 {a['omitted']}개" if a.get("omitted") else ""
+            if a["result"] in ("skipped", "unreachable", "external"):
+                mark, what = "-", a["reason"]
+            elif a["result"] == "same":
+                mark, what = "·", "같은 화면으로 보임 (화면 안의 값은 바뀌었을 수 있음)"
+            elif a["result"] == "pending":
+                mark, what = "?", "아직 눌러 보지 않음"
+            else:
+                title = next(x["title"] for x in doc["screens"] if x["id"] == a["result"])
+                mark, what = "→", f"{a['result']} {title}" + (" (추정)" if a.get("assumed") else "")
+            print(f"   {mark} {a['label']}{more}: {what}")
+    if doc["permissions"]:
+        print("\n거절한 권한 요청: " + ", ".join(doc["permissions"]))
+    for note in doc["notes"]:
+        print(f"참고: {note}")
+
+
+def cmd_explore(args, ws, backend):
+    """앱의 버튼을 눌러 보며 화면 지도를 만든다."""
+    from . import explore
+
+    device = loopmod.resolve_device(backend, args.device)
+    out = explore.map_dir(ws, args.app)
+    print(explore.WARNING)
+    if not args.yes:
+        if not sys.stdin.isatty():
+            raise SimapError("탐색은 앱의 버튼을 실제로 누릅니다. 확인 없이 시작하려면 --yes를 붙이세요")
+        if _ask(f"{device['name']}에서 {args.app}을(를) 탐색할까요? (y/N)").lower() not in ("y", "yes", "ㅛ"):
+            print("시작하지 않았습니다")
+            return 0
+    opts = explore.Options(max_screens=args.max_screens, max_depth=args.max_depth,
+                           max_actions=args.max_actions, max_minutes=args.max_minutes)
+
+    def show(event):
+        if event["kind"] == "screen":
+            print(f"  새 화면 {event['id']}: {event['title']} (눌러 볼 것 {event['actions']}개)", flush=True)
+        elif event["kind"] == "permission":
+            print(f"  권한 요청을 거절했습니다: {event['text']}", flush=True)
+        elif args.verbose:
+            print(f"    {event['screen']}에서 누름: {event['label']}", flush=True)
+
+    lock = loopmod.DeviceLock(device["udid"], f"{args.app} 화면 탐색")
+    lock.acquire()
+    try:
+        doc = explore.Explorer(backend, device["udid"], args.app, out, options=opts, on_event=show).run()
+    finally:
+        lock.release()
+    print()
+    _print_map(doc)
+    print(f"\n지도: {out / 'map.json'}")
+    print(f"어떤 화면까지 가는 플로우를 만들려면: simap map flow 화면번호 플로우이름 --app {args.app}")
+    return 0
+
+
+def cmd_map(args, ws, backend):
+    from . import explore
+
+    if args.action == "list":
+        found = explore.list_maps(ws)
+        if not found:
+            print("화면 지도가 없습니다. `simap explore --app 번들ID`로 만드세요")
+            return 0
+        _table([[m["app"], str(m["stats"]["screens"]), m["stop_reason"]] for m in found], ["앱", "화면", "끝난 이유"])
+        return 0
+    doc = explore.load_map(ws, args.app)
+    if args.action == "show":
+        _print_map(doc)
+        return 0
+    name = flowmod.check_name(args.name, "플로우 이름")
+    if name in ws.flow_names() and not args.force:
+        raise SimapError(f"'{name}' 플로우가 이미 있습니다. 덮어쓰려면 --force를 붙이세요")
+    screen = explore.find_screen(doc, args.screen)
+    flow = explore.flow_to(doc, screen, name)
+    path = ws.save_flow(flow)
+    print(f"저장했습니다: {path} ({screen['id']} {screen['title']}까지, 스텝 {len(flow.steps)}개)")
+    print("탐색 때 지나간 길을 옮긴 것이고, 아직 돌려 보지는 않았습니다.")
+    for i, step in enumerate(flow.steps, 1):
+        print(f"  {i:>2}. {flowmod.label(step)}")
+    print(f"돌려 보려면: simap run {name}")
+    return 0
+
+
 def cmd_scheduler(args, ws, backend):
     """예약된 루프를 때가 되면 시작한다. Ctrl-C로 끝낸다."""
     import threading
@@ -720,6 +815,27 @@ def build_parser() -> argparse.ArgumentParser:
     sp.add_argument("--app", metavar="번들ID", help="맨 처음에 실행할 앱")
     sp.add_argument("--device", metavar="기기")
     sp.add_argument("--force", action="store_true", help="같은 이름의 플로우를 덮어씀")
+
+    sp = add("explore", cmd_explore, "앱의 버튼을 눌러 보며 화면 지도 만들기 (버튼을 실제로 누름)")
+    sp.add_argument("--app", metavar="번들ID", required=True, help="탐색할 앱")
+    sp.add_argument("--device", metavar="기기")
+    sp.add_argument("--max-screens", type=int, default=30, metavar="개", help="기록할 화면 수 한도 (기본 30)")
+    sp.add_argument("--max-depth", type=int, default=5, metavar="단계", help="처음 화면에서 몇 번 눌러 들어갈지 (기본 5)")
+    sp.add_argument("--max-actions", type=int, default=200, metavar="번", help="누르는 횟수 한도 (기본 200)")
+    sp.add_argument("--max-minutes", type=float, default=10, metavar="분", help="시간 한도 (기본 10분)")
+    sp.add_argument("--yes", action="store_true", help="확인을 묻지 않고 시작")
+    sp.add_argument("-v", "--verbose", action="store_true", help="누르는 것마다 한 줄씩 표시")
+
+    sp = add("map", cmd_map, "화면 지도 보기, 화면까지 가는 플로우 만들기")
+    msub = sp.add_subparsers(dest="action", metavar="동작", required=True)
+    msub.add_parser("list", help="지도 목록")
+    mp = msub.add_parser("show", help="화면과, 무엇을 누르면 어디로 가는지 보기")
+    mp.add_argument("--app", metavar="번들ID", help="지도가 하나뿐이면 생략")
+    mp = msub.add_parser("flow", help="고른 화면까지 가는 플로우를 저장")
+    mp.add_argument("screen", metavar="화면", help="화면 번호(S3)나 제목")
+    mp.add_argument("name", metavar="플로우이름")
+    mp.add_argument("--app", metavar="번들ID", help="지도가 하나뿐이면 생략")
+    mp.add_argument("--force", action="store_true", help="같은 이름의 플로우를 덮어씀")
 
     sp = add("flow", cmd_flow, "플로우 보기·지우기")
     fsub = sp.add_subparsers(dest="action", metavar="동작", required=True)
