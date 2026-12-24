@@ -446,9 +446,19 @@ def cmd_do(args, ws, backend):
     lock = loopmod.DeviceLock(device["udid"], "simap do")
     lock.acquire()
     try:
+        fresh = step["do"] == "launch" and args.tree
+        before = backend.screen(device["udid"]) if fresh else None
         Runner(backend, device["udid"]).run_step(step, app=args.app, timeout=args.timeout)
         if args.tree:
             screen = backend.screen(device["udid"])
+            if fresh:
+                # 앱이 뜨는 데 시간이 걸린다. 앞에 있던 화면을 새 앱의 화면인 것처럼 돌려주지 않게 바뀔 때까지 기다린다
+                end = time.monotonic() + 5
+                while (screen.app, screen.elements) == (before.app, before.elements) and time.monotonic() < end:
+                    time.sleep(0.4)
+                    screen = backend.screen(device["udid"])
+                if (screen.app, screen.elements) == (before.app, before.elements):
+                    _result(stale=True)
             _result(screen={"w": screen.w, "h": screen.h, "app": screen.app}, elements=_element_rows(screen))
     finally:
         lock.release()
@@ -581,7 +591,7 @@ def cmd_flow(args, ws, backend):
     elif args.action == "show":
         f = ws.load_flow(args.name)
         _result(flow=f.to_dict() | {"name": f.name}, labels=[flowmod.label(step) for step in f.steps],
-                path=str(ws.flow_path(f.name)))
+                path=str(ws.flow_path(f.name)), yaml=f.to_yaml())
         print(f"{f.name}" + (f" · {f.app}" if f.app else ""))
         for i, step in enumerate(f.steps, 1):
             print(f"  {i:>2}. {flowmod.label(step)}")
@@ -794,22 +804,26 @@ def _map_brief(doc: dict) -> dict:
     """지도에서 에이전트가 먼저 볼 것: 화면 목록, 누르지 않은 것, 누르면 무언가 바뀌었을 수 있는 것."""
     from . import explore
 
-    skipped, external, pending = [], [], 0
+    kinds = (("위험", "danger"), ("스위치", "switch"), ("입력칸", "textfield"), ("꺼져", "disabled"), ("여럿", "ambiguous"))
+    skipped, external, pending = [], [], []
     for s in doc["screens"]:
         for a in s["actions"]:
             item = {"screen": s["id"], "title": s["title"], "label": a["label"]}
             if a["result"] == "skipped":
-                skipped.append(item | {"reason": a.get("reason")})
+                reason = a.get("reason") or ""
+                word = re.search(r"\(‘(.+?)’\)", reason)
+                skipped.append(item | {"reason": reason, "kind": next((k for w, k in kinds if w in reason), "other")}
+                               | ({"word": word.group(1)} if word else {}))
             elif a["result"] == "external":
                 external.append(item)
             elif a["result"] == "pending":
-                pending += 1
+                pending.append(item)
     return {
         "stats": doc["stats"], "stop_reason": doc["stop_reason"],
-        "complete": not doc.get("partial", bool(pending)),
+        "complete": not doc.get("partial") and not pending,
         "screens": [{"id": s["id"], "title": s["title"], "path": explore.path_text(doc, s),
                      "actions": len(s["actions"])} for s in doc["screens"]],
-        "skipped": skipped, "external": external,
+        "skipped": skipped, "external": external, "pending": pending,
     }
 
 
@@ -924,6 +938,7 @@ def cmd_map(args, ws, backend):
     flow = explore.flow_to(doc, screen, name)
     path = ws.save_flow(flow)
     _result(path=str(path), flow=flow.to_dict() | {"name": flow.name}, screen={"id": screen["id"], "title": screen["title"]})
+    _result(notes=_flow_notes(flow))
     print(f"저장했습니다: {path} ({screen['id']} {screen['title']}까지, 스텝 {len(flow.steps)}개)")
     print("탐색 때 지나간 길을 옮긴 것이고, 아직 돌려 보지는 않았습니다.")
     for i, step in enumerate(flow.steps, 1):

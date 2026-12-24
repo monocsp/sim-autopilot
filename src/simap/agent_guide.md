@@ -51,6 +51,7 @@ simap --json do 'expect_text: {id: count-label, equals: "횟수: 1"}' --timeout 
 스텝 문법은 플로우 파일의 한 줄과 같다(YAML이나 JSON). `do`는 그 스텝을 지금 화면에 한 번 실행하고 끝난다.
 `--tree`를 붙이면 실행한 뒤의 화면(`screen`, `elements`)을 함께 주므로 `tree`를 따로 부르지 않아도 된다.
 화면이 늦게 바뀌는 조작이면 바뀌기 전의 화면이 올 수 있으니, 기대한 요소가 없으면 `tree`로 다시 읽는다.
+`launch`는 화면이 바뀔 때까지 최대 5초 기다린다. 그래도 그대로면 `stale: true`가 붙는다.
 
 ## 4. 플로우 쓰기
 
@@ -87,7 +88,7 @@ steps:
 ```
 simap --json flow check 파일.yaml            # 문법만 검사. 기기를 건드리지 않음
 simap --json flow add 파일.yaml --name 이름   # 작업 폴더에 저장 (--force로 덮어쓰기, 파일 대신 -는 표준 입력)
-simap --json flow list | show 이름 | rm 이름
+simap --json flow list | show 이름 | rm 이름      # show의 yaml이 파일 내용이다. 고쳐서 flow add --force로 다시 넣는다
 ```
 
 `flow check`와 `flow add`의 `notes[]`는 문법은 맞지만 잘못 돌기 쉬운 곳이다(확인 없이 끝남, 조작 바로 뒤의 스크린샷 등).
@@ -132,7 +133,7 @@ simap --json loop list | show 루프이름 | edit 루프이름 --times 50 | rm �
 
 ```
 simap --json explore --app 번들ID --yes --max-minutes 5 --skip 저장 --skip 공유
-simap --json map show --brief --app 번들ID          # 화면 목록(id, title, path), skipped[], external[], complete
+simap --json map show --brief --app 번들ID          # 화면 목록(id, title, path), skipped[], external[], pending[], complete
 simap --json map show --screen S3 --app 번들ID      # 화면 하나: 무엇을 누르면 어디로 가는지 (제목으로도 찾음)
 simap --json map show --app 번들ID                  # 지도 전체 (수십 KB)
 simap --json map flow S3 이름 --app 번들ID           # S3 화면까지 가는 플로우를 저장
@@ -148,7 +149,13 @@ simap --json map flow S3 이름 --app 번들ID           # S3 화면까지 가�
 - `map show`의 `map.screens[]`: `id`(S1…), `title`, `actions[]`. 각 action의 `result`는 도착한 화면의 id이거나
   `same`(화면이 그대로), `skipped`(누르지 않음. `reason`에 이유), `external`(다른 앱으로 나감), `unreachable`,
   `pending`(한도 때문에 아직 안 눌러 봄)이다. `skipped`에는 `selector`가 없을 수 있다.
-- `complete`가 false이면 한도나 오류로 도중에 끝난 지도다(`stop_reason`에 이유, `stats.pending`이 못 눌러 본 수).
+- `complete`가 true이면 눌러 보기로 한 것을 모두 눌러 본 지도다. false이면 한도나 오류로 도중에 끝났고,
+  `stop_reason`에 이유가, `pending[]`에 아직 못 눌러 본 것이 있다.
+- `skipped[].kind`: `danger`(이름이 위험해 보이거나 `--skip`에 걸림. `word`가 걸린 글자), `switch`, `textfield`,
+  `disabled`, `ambiguous`(같은 요소가 여럿), `other`.
+- `stats.omitted`는 번호만 다른 비슷한 줄(항목 1, 항목 2…)이라 하나만 눌러 보고 생략한 수다.
+- action의 `scroll: true`는 내려야 보이는 요소, `tab: true`는 탭 막대의 단추, `assumed: true`는 눌러 보지 않고
+  같은 단추가 다른 화면에서 간 곳으로 미루어 적은 것이다(탭 막대에 주로 붙는다).
 
 ## 막혔을 때
 

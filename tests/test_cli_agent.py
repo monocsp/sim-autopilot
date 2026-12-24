@@ -247,6 +247,8 @@ def test_map_show의_brief는_화면_목록과_누르지_않은_것을_준다(ma
     assert doc["screens"][2]["path"] == "프로필 → 편집"
     wipe = next(s for s in doc["skipped"] if s["label"] == "전체 삭제")
     assert "위험" in wipe["reason"] and wipe["screen"] == "S1"
+    assert wipe["kind"] == "danger" and wipe["word"] == "삭제" and doc["pending"] == []
+    assert {s["label"]: s["kind"] for s in doc["skipped"]}["알림 받기"] == "switch"
     assert "map" not in doc, "brief에는 지도 전체를 싣지 않는다"
 
 
@@ -266,3 +268,30 @@ def test_map_show는_전체_지도에도_요약을_붙인다(mapped):
 def test_json이_아니면_map_show의_screen은_그_화면만_찍는다(mapped):
     r = mapped("map", "show", "--screen", "S2")
     assert r.code == 0 and "프로필" in r.out and "S3  편집" not in r.out
+
+
+def test_한도에_걸려_못_눌러_본_것이_있으면_complete가_아니다(cli, ws):
+    from simap import explore
+    from test_explore import simple_app
+    from fakes import UDID
+
+    explore.Explorer(simple_app(), UDID, "dev.fake.app", explore.map_dir(ws, "dev.fake.app"),
+                     options=explore.Options(max_actions=1), sleep=lambda s: None).run()
+    doc = out_json(cli("--json", "map", "show", "--brief"))
+    assert doc["complete"] is False and (doc["pending"] or doc["stats"]["pending"] or "한도" in doc["stop_reason"])
+
+
+def test_flow_show는_YAML_원문을_준다(cli):
+    import yaml
+
+    cli.flow("f")
+    doc = out_json(cli("--json", "flow", "show", "f"))
+    assert yaml.safe_load(doc["yaml"])["steps"] == [{"tap": {"id": "add-button"}}]
+
+
+def test_do_launch의_tree는_화면이_그대로면_stale을_붙인다(cli, monkeypatch):
+    monkeypatch.setattr("simap.cli.time.sleep", lambda s: None)
+    ticks = iter(range(0, 1000, 2))
+    monkeypatch.setattr("simap.cli.time.monotonic", lambda: next(ticks))
+    doc = out_json(cli("--json", "do", "launch: dev.simap.demo", "--tree"))
+    assert doc["ok"] and doc["stale"] is True and doc["elements"]

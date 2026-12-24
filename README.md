@@ -241,7 +241,8 @@ simap --json run 이름 --times 5
 
 - 어느 명령에나 `--json`을 붙이면 stdout에 JSON 한 줄만 나옵니다. `ok`, `exit`, 실패하면 `error`가 들어 있습니다.
 - 종료 코드는 0 성공, 1 실패, 2 인자 오류, 130 중단입니다.
-- 실패한 실행은 `run.failures[]`와 `run.run_dir`의 스크린샷·요소 목록으로 조사합니다.
+- 실패한 실행은 `run.failures[]`로 조사합니다. 못 찾은 `target`과 그때 화면에 있던 비슷한 요소 `candidates`, 스크린샷과 요소 목록의 경로가 들어 있습니다. `run.last_steps[]`에는 스텝마다 걸린 시간과 확인 스텝이 읽은 값이 있습니다.
+- 탐색은 `--skip 글자`로 누르지 않을 버튼을 더 정하고, `map show --brief`나 `--screen S3`으로 필요한 부분만 봅니다.
 - Claude Code에서는 `skills/simap` 폴더를 `~/.claude/skills/`에 복사하면 스킬로 잡힙니다. 다른 에이전트에는 `AGENTS.md`를 읽히거나 `simap guide`를 실행하게 하면 됩니다.
 
 ## 알아 둘 점
