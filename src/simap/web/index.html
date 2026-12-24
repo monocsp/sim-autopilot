@@ -129,7 +129,9 @@ ol.steps .text:hover { text-decoration: underline; }
 .result { margin-top: 12px; padding: 8px 10px; border-radius: 6px; }
 .result .acts { display: flex; gap: 6px; flex-wrap: wrap; margin-top: 8px; align-items: center; }
 .result .acts span { color: var(--text); }
-#flow-name-error { min-height: 1.5em; margin: 2px 0 0; }
+#flow-name-error { height: 1.5em; margin: 2px 0 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+#insert-at { color: var(--accent); }
+#steps li.insert-here { box-shadow: 0 2px 0 var(--accent); }
 #flow-name-error[hidden] { display: block; visibility: hidden; }
 .empty-steps ol { margin: 8px 0 0; padding-left: 20px; }
 .empty-steps li { margin: 4px 0; }
@@ -366,8 +368,9 @@ details .body { display: grid; gap: 12px; margin-top: 10px; }
         <li>‘전체 실행해 보기’로 확인하고 저장합니다.</li></ol>
       </div>
       <div class="row" style="margin-top:10px">
-        <button class="quiet" id="add-sleep" title="맨 끝에 넣습니다. 스텝을 눌러 열어 둔 채로 누르면 그 스텝 아래에 넣습니다">+ 1초 쉬기</button>
-        <button class="quiet" id="add-shot" title="맨 끝에 넣습니다. 스텝을 눌러 열어 둔 채로 누르면 그 스텝 아래에 넣습니다">+ 스크린샷 찍기</button>
+        <button class="quiet small" id="insert-at" hidden title="눌러서 취소. 취소하면 맨 끝에 넣습니다"></button>
+        <button class="quiet" id="add-sleep" title="맨 끝에 넣습니다. 스텝의 ＋를 먼저 누르면 그 스텝 아래에 넣습니다">+ 1초 쉬기</button>
+        <button class="quiet" id="add-shot" title="맨 끝에 넣습니다. 스텝의 ＋를 먼저 누르면 그 스텝 아래에 넣습니다">+ 스크린샷 찍기</button>
         <button class="quiet" id="add-scroll" title="화면 아래쪽에 있는 요소가 보일 때까지 내립니다">+ 스크롤해서 찾기</button>
         <span class="grow"></span>
         <button class="quiet" id="flow-undo" disabled title="방금 바꾼 것을 되돌립니다 (⌘Z / Ctrl+Z)">↩&#xFE0E; 되돌리기</button>
@@ -631,7 +634,7 @@ const S = {
   state: null, view: "build", screen: null, acting: false,
   flow: { name: "", original: null, app: "", steps: [], labels: [], tags: [], dirty: false },
   stepStatus: {}, editingStep: null, testRun: null, picked: null, pickedByKey: false, focusEl: 0,
-  openLogs: {}, openShots: {}, openPics: {}, logMeta: {}, bigShot: null, logs: {}, editing: null, nameTouched: false, targets: [],
+  openLogs: {}, openShots: {}, openPics: {}, logMeta: {}, bigShot: null, insertAt: null, logs: {}, editing: null, nameTouched: false, targets: [],
 };
 
 // 공통 상태
@@ -983,7 +986,8 @@ function addStep(res, at) {
 }
 // 스텝을 열어 둔 채로 더하면 그 스텝 바로 아래에, 아니면 맨 끝에 넣는다
 async function addDry(step) {
-  const open = S.editingStep, at = open == null ? null : open + 1;
+  const open = S.insertAt != null ? S.insertAt : S.editingStep, at = open == null ? null : open + 1;
+  S.insertAt = null;
   try {
     const i = addStep(await api("POST", "act", { step, app: S.flow.app, dry: true }), at);
     if (at != null) toast(`${open + 1}번 스텝 아래에 넣었습니다`);
@@ -991,6 +995,7 @@ async function addDry(step) {
   } catch (e) { fail(e); return null; }
 }
 $("flow-undo").onclick = () => { flowHist.undo(); };
+$("insert-at").onclick = () => { S.insertAt = null; renderFlow(); };
 $("add-sleep").onclick = () => addDry({ do: "sleep", seconds: 1 });
 $("add-shot").onclick = () => addDry({ do: "screenshot" });
 $("add-scroll").onclick = async () => {
@@ -1064,7 +1069,7 @@ function renderFlow(focus) {
   if (blocks) flowBlocks();
   list.replaceChildren(...f.steps.map((step, i) => {
     const status = S.stepStatus[i], m = mark[status];
-    return h("li", { class: status || "" },
+    return h("li", { class: (status || "") + (S.insertAt === i ? " insert-here" : "") },
       h("div", { class: "line" },
         h("span", { class: "num", "aria-label": m ? `${i + 1}번 ${m[1]}` : `${i + 1}번` }, m ? `${i + 1} ${m[0]}` : String(i + 1)),
         h("button", { class: "text", "data-key": `step-${i}-text`, "aria-expanded": String(S.editingStep === i),
@@ -1073,6 +1078,8 @@ function renderFlow(focus) {
         h("button", { class: "quiet", "data-key": `step-${i}-run`, title: "이 스텝만 실행", "aria-label": `${i + 1}번 스텝만 실행`, onclick: () => runOne(i) }, "▶\uFE0E"),
         h("button", { class: "quiet", "data-key": `step-${i}-up`, disabled: i === 0, "aria-label": `${i + 1}번 스텝 위로`, onclick: () => move(i, -1) }, "↑"),
         h("button", { class: "quiet", "data-key": `step-${i}-down`, disabled: i === f.steps.length - 1, "aria-label": `${i + 1}번 스텝 아래로`, onclick: () => move(i, 1) }, "↓"),
+        i < f.steps.length - 1 && h("button", { class: "quiet", "data-key": `step-${i}-ins`, "aria-pressed": String(S.insertAt === i), title: "이 스텝 아래에 쉬기·스크린샷 넣기",
+          "aria-label": `${i + 1}번 스텝 아래에 넣기`, onclick: () => { S.insertAt = S.insertAt === i ? null : i; renderFlow(`step-${i}-ins`); } }, "＋"),
         h("button", { class: "quiet danger", "data-key": `step-${i}-del`, "aria-label": `${i + 1}번 스텝 삭제`, onclick: () => removeStep(i) }, "✕"),
       ),
       S.editingStep === i && stepEditor(step, i),
@@ -1091,6 +1098,9 @@ function renderFlow(focus) {
   $("run-flow").disabled = !f.steps.length || !!S.testRun;
   $("flow-nolaunch").hidden = !needsLaunch() || !!S.testRun;
   $("flow-undo").disabled = !flowHist.track();
+  if (S.insertAt != null && S.insertAt >= f.steps.length - 1) S.insertAt = null;
+  $("insert-at").hidden = S.insertAt == null;
+  if (S.insertAt != null) $("insert-at").textContent = `${S.insertAt + 1}번 아래에 넣기 ✕`;
   focusKey(focus);
 }
 
@@ -1337,8 +1347,8 @@ async function saveFlow() {
   if (!f.steps.length) { toast("스텝이 하나 이상 있어야 저장할 수 있습니다", true); return false; }
   if (!f.name) {
     const el = $("flow-name"); el.value = f.name = suggestName(); f.dirty = true; el.focus(); el.select();
-    nameError(S.afterName === "loop" ? "이름을 지어 봤습니다. Enter를 치면 저장하고 이어 갑니다."
-      : "이름을 지어 봤습니다. Enter나 ‘저장’을 누르면 저장됩니다.", true); renderFlow(); return false;
+    nameError(S.afterName === "loop" ? "지어 본 이름입니다. Enter로 저장하고 이어 갑니다"
+      : "지어 본 이름입니다. Enter나 ‘저장’으로 저장", true); renderFlow(); return false;
   }
   try {
     const original = f.original, renamed = original && original !== f.name;

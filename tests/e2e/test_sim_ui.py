@@ -738,6 +738,12 @@ def test_U25_용어_풀이와_빠른_기록_그리고_저장본과_같아지면_
     page.click("#add-sleep")
     page.wait_for_function("document.querySelectorAll('#steps li').length === 4")
     assert "쉬기" in steps(page)[1], steps(page)
+    # 스텝의 ＋를 누르고 더하면 그 스텝 아래에 들어간다
+    page.get_by_role("button", name="3번 스텝 아래에 넣기").click()
+    assert "3번 아래에 넣기" in page.inner_text("#insert-at")
+    page.click("#add-shot")
+    page.wait_for_function("document.querySelectorAll('#steps li').length === 5")
+    assert "스크린샷" in steps(page)[3] and page.locator("#insert-at").is_hidden(), steps(page)
 
     page.fill("#flow-name", "빠른 기록")
     page.click("#save-flow")
@@ -746,7 +752,7 @@ def test_U25_용어_풀이와_빠른_기록_그리고_저장본과_같아지면_
     page.get_by_role("button", name="1번 스텝 삭제").click()
     page.wait_for_selector("#flow-dirty:not([hidden])")
     page.click("#flow-undo")
-    page.wait_for_function("document.querySelectorAll('#steps li').length === 4")
+    page.wait_for_function("document.querySelectorAll('#steps li').length === 5")
     assert page.locator("#flow-dirty").is_hidden() and page.inner_text("#save-flow") == "저장됨"
 
 
@@ -797,11 +803,12 @@ def test_U26_찍은_스크린샷과_비슷한_요소_후보와_지운_루프의_
     gone.wait_for(timeout=10000)
     page.wait_for_function("document.querySelector('.orphans').textContent.includes('찍는 루프')", timeout=10000)
     assert "찍는 루프" in gone.inner_text() and "성공 2" in gone.inner_text()
-    gone.get_by_role("button", name="찍은 스크린샷 2장").click()
-    gone.locator(".shots-row img").first.wait_for()
-    gone.get_by_role("button", name="로그 보기").click()
-    page.wait_for_function("document.querySelector('.orphans .log')?.textContent.includes('끝:')")
-    assert "2회차 성공" in gone.locator(".log").inner_text(), "지운 루프의 로그도 끝까지 볼 수 있다"
+    mine = gone.locator("li", has_text="찍는 루프")  # 앞 시나리오에서 지운 루프도 함께 나온다
+    mine.get_by_role("button", name="찍은 스크린샷 2장").click()
+    mine.locator(".shots-row img").first.wait_for()
+    mine.get_by_role("button", name="로그 보기").click()
+    mine.locator(".log", has_text="끝:").wait_for(timeout=10000)
+    assert "2회차 성공" in mine.locator(".log").inner_text(), "지운 루프의 로그도 끝까지 볼 수 있다"
     shot(page, "u26-orphans")
 
 
