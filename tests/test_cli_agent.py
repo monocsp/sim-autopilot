@@ -202,3 +202,67 @@ def test_실패_기록의_파일은_절대_경로로도_준다(cli):
     cli.flow("f", [{"do": "tap", "target": {"label": "없는버튼"}, "timeout": 0.05}])
     failure = out_json(cli("--json", "run", "f"))["run"]["failures"][0]
     assert failure["elements_path"].startswith("/") and failure["elements_path"].endswith(failure["elements"])
+
+
+def test_실패하면_비슷한_요소를_후보로_준다(cli):
+    cli.flow("f", [{"do": "tap", "target": {"label": "더 하기"}, "timeout": 0.05}])
+    failure = out_json(cli("--json", "run", "f"))["run"]["failures"][0]
+    assert failure["target"] == {"label": "더 하기"}
+    assert failure["candidates"][0]["selector"] == {"id": "add-button"}
+
+
+def test_전혀_다른_이름에는_후보를_내지_않는다(cli):
+    cli.flow("f", [{"do": "tap", "target": {"label": "zzzzqqqq"}, "timeout": 0.05}])
+    assert out_json(cli("--json", "run", "f"))["run"]["failures"][0]["candidates"] == []
+
+
+def test_run은_마지막_회차의_스텝별_기록과_읽은_값을_준다(cli):
+    cli.flow("f", [TAP_ADD, {"do": "expect_text", "target": {"id": "count-label"}, "contains": "횟수"}])
+    steps = out_json(cli("--json", "run", "f", "--times", "2"))["run"]["last_steps"]
+    assert [s["result"] for s in steps] == ["ok", "ok"] and steps[0]["step"] == 1
+    assert steps[1]["read"].startswith("횟수: ") and "seconds" in steps[1]
+
+
+def test_실패한_스텝은_기록에_이유와_함께_남는다(cli):
+    cli.flow("f", [TAP_ADD, {"do": "tap", "target": {"label": "없는버튼"}, "timeout": 0.05}])
+    steps = out_json(cli("--json", "run", "f"))["run"]["last_steps"]
+    assert steps[1]["result"] == "fail" and "없는버튼" in steps[1]["error"]
+
+
+@pytest.fixture
+def mapped(cli, ws):
+    """탐색을 마친 지도가 있는 작업 폴더."""
+    from simap import explore
+    from test_explore import simple_app
+    from fakes import UDID
+
+    explore.Explorer(simple_app(), UDID, "dev.fake.app", explore.map_dir(ws, "dev.fake.app"),
+                     options=explore.Options(), sleep=lambda s: None).run()
+    return cli
+
+
+def test_map_show의_brief는_화면_목록과_누르지_않은_것을_준다(mapped):
+    doc = out_json(mapped("--json", "map", "show", "--brief"))
+    assert [s["title"] for s in doc["screens"]] == ["홈", "프로필", "편집"] and doc["complete"] is True
+    assert doc["screens"][2]["path"] == "프로필 → 편집"
+    wipe = next(s for s in doc["skipped"] if s["label"] == "전체 삭제")
+    assert "위험" in wipe["reason"] and wipe["screen"] == "S1"
+    assert "map" not in doc, "brief에는 지도 전체를 싣지 않는다"
+
+
+def test_map_show의_screen은_화면_하나만_준다(mapped):
+    doc = out_json(mapped("--json", "map", "show", "--screen", "프로필"))
+    assert doc["screen"]["title"] == "프로필" and doc["screen"]["path_text"] == "프로필"
+    assert {a["label"] for a in doc["screen"]["actions"]} == {"뒤로", "편집"}
+    r = mapped("--json", "map", "show", "--screen", "없는화면")
+    assert r.code == 1 and "없는화면" in out_json(r)["error"]
+
+
+def test_map_show는_전체_지도에도_요약을_붙인다(mapped):
+    doc = out_json(mapped("--json", "map", "show"))
+    assert len(doc["map"]["screens"]) == 3 and len(doc["screens"]) == 3
+
+
+def test_json이_아니면_map_show의_screen은_그_화면만_찍는다(mapped):
+    r = mapped("map", "show", "--screen", "S2")
+    assert r.code == 0 and "프로필" in r.out and "S3  편집" not in r.out

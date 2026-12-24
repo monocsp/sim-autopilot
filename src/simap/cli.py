@@ -18,6 +18,12 @@ from .loops import ACTIVE, Loop, Workspace
 
 # --json일 때 명령이 채우는 결과. 사람이 읽는 글은 stderr로 가고 stdout에는 이 한 줄만 나간다
 _RESULT: dict = {}
+_JSON = {"on": False}
+
+
+def _progress_out():
+    """진행 상황을 찍을 곳. --json일 때는 stdout을 비워 두어야 하므로 stderr로 보낸다."""
+    return sys.stderr if _JSON["on"] else sys.stdout
 
 
 def _result(**data) -> None:
@@ -31,6 +37,15 @@ def _run_summary(ws, state: dict) -> dict:
     run_dir = ws.run_dir(state["run_id"])
     out["run_dir"] = str(run_dir)
     out["screenshots"] = sorted(str(p) for p in run_dir.glob("shot-*.png"))
+    # 마지막 회차의 스텝별 기록
+    steps: list[dict] = []
+    for e in ws.events(state["run_id"]):
+        if e["kind"] == "iter_start":
+            steps = []
+        elif e["kind"] in ("step_ok", "step_fail", "step_skip"):
+            steps.append({"step": e["index"] + 1, "label": e["label"], "result": e["kind"][5:]}
+                         | {k: e[k] for k in ("seconds", "read", "error", "reason") if k in e})
+    out["last_steps"] = steps
     out["failures"] = [f | {k + "_path": str(run_dir / f[k]) for k in ("screenshot", "elements") if f.get(k)}
                        for f in out.get("failures") or []]
     return out
@@ -775,7 +790,30 @@ def cmd_loop_status(args, ws, backend):
     return 0
 
 
-def _print_map(doc: dict) -> None:
+def _map_brief(doc: dict) -> dict:
+    """지도에서 에이전트가 먼저 볼 것: 화면 목록, 누르지 않은 것, 누르면 무언가 바뀌었을 수 있는 것."""
+    from . import explore
+
+    skipped, external, pending = [], [], 0
+    for s in doc["screens"]:
+        for a in s["actions"]:
+            item = {"screen": s["id"], "title": s["title"], "label": a["label"]}
+            if a["result"] == "skipped":
+                skipped.append(item | {"reason": a.get("reason")})
+            elif a["result"] == "external":
+                external.append(item)
+            elif a["result"] == "pending":
+                pending += 1
+    return {
+        "stats": doc["stats"], "stop_reason": doc["stop_reason"],
+        "complete": not doc.get("partial", bool(pending)),
+        "screens": [{"id": s["id"], "title": s["title"], "path": explore.path_text(doc, s),
+                     "actions": len(s["actions"])} for s in doc["screens"]],
+        "skipped": skipped, "external": external,
+    }
+
+
+def _print_map(doc: dict, titles: list | None = None) -> None:
     from . import explore
 
     stats = doc["stats"]
@@ -802,7 +840,7 @@ def _print_map(doc: dict) -> None:
             elif a["result"] == "pending":
                 mark, what = "?", "아직 눌러 보지 않음"
             else:
-                title = next(x["title"] for x in doc["screens"] if x["id"] == a["result"])
+                title = next(x["title"] for x in (titles or doc["screens"]) if x["id"] == a["result"])
                 mark, what = "→", f"{a['result']} {title}" + (" (추정)" if a.get("assumed") else "")
             print(f"   {mark} {a['label']}{more}: {what}")
     if doc["permissions"]:
@@ -826,18 +864,20 @@ def cmd_explore(args, ws, backend):
             return 0
     opts = explore.Options(max_screens=args.max_screens, max_depth=args.max_depth,
                            max_actions=args.max_actions, max_minutes=args.max_minutes,
-                           max_scrolls=args.max_scrolls)
+                           max_scrolls=args.max_scrolls,
+                           deny=explore.DENY + tuple(w.strip() for w in args.skip or [] if w.strip()))
+    err = _progress_out()
 
     def show(event):
         if event["kind"] == "screen":
-            print(f"  새 화면 {event['id']}: {event['title']} (눌러 볼 것 {event['actions']}개)", flush=True)
+            print(f"  새 화면 {event['id']}: {event['title']} (눌러 볼 것 {event['actions']}개)", flush=True, file=err)
         elif event["kind"] == "permission":
-            print(f"  권한 요청을 거절했습니다: {event['text']}", flush=True)
+            print(f"  권한 요청을 거절했습니다: {event['text']}", flush=True, file=err)
         elif event["kind"] == "scroll":
             if event["actions"] or args.verbose:
-                print(f"  {event['id']} {event['title']}: 아래로 내려 눌러 볼 것 {event['actions']}개를 더 찾음", flush=True)
+                print(f"  {event['id']} {event['title']}: 아래로 내려 눌러 볼 것 {event['actions']}개를 더 찾음", flush=True, file=err)
         elif args.verbose and event["kind"] == "tap":
-            print(f"    {event['screen']}에서 누름: {event['label']}", flush=True)
+            print(f"    {event['screen']}에서 누름: {event['label']}", flush=True, file=err)
 
     lock = loopmod.DeviceLock(device["udid"], f"{args.app} 화면 탐색")
     lock.acquire()
@@ -847,8 +887,7 @@ def cmd_explore(args, ws, backend):
         lock.release()
     print()
     _print_map(doc)
-    _result(app=args.app, map=str(out / "map.json"), stats=doc["stats"], stop_reason=doc["stop_reason"],
-            screens=[{"id": x["id"], "title": x["title"]} for x in doc["screens"]])
+    _result(app=args.app, map=str(out / "map.json"), **_map_brief(doc))
     print(f"\n지도: {out / 'map.json'}")
     print(f"어떤 화면까지 가는 플로우를 만들려면: simap map flow 화면번호 플로우이름 --app {args.app}")
     return 0
@@ -867,8 +906,16 @@ def cmd_map(args, ws, backend):
         return 0
     doc = explore.load_map(ws, args.app)
     if args.action == "show":
-        _print_map(doc)
-        _result(map=doc)
+        if args.screen:
+            one = explore.find_screen(doc, args.screen)
+            _result(app=doc["app"], screen=one | {"path_text": explore.path_text(doc, one)})
+            _print_map(doc | {"screens": [one], "notes": [], "permissions": []}, titles=doc["screens"])
+        elif args.brief:
+            _result(app=doc["app"], **_map_brief(doc))
+            _print_map(doc)
+        else:
+            _print_map(doc)
+            _result(map=doc, **_map_brief(doc))
         return 0
     name = flowmod.check_name(args.name, "플로우 이름")
     if name in ws.flow_names() and not args.force:
@@ -1021,6 +1068,8 @@ def build_parser() -> argparse.ArgumentParser:
     sp.add_argument("--max-scrolls", type=int, default=8, metavar="번",
                     help="화면 하나에서 아래로 내리는 횟수 한도 (기본 8, 0이면 내리지 않음)")
     sp.add_argument("--max-minutes", type=float, default=10, metavar="분", help="시간 한도 (기본 10분)")
+    sp.add_argument("--skip", action="append", metavar="글자",
+                    help="이름에 이 글자가 든 버튼도 누르지 않음 (여러 번 줄 수 있음. 예: --skip 저장 --skip 공유)")
     sp.add_argument("--yes", action="store_true", help="확인을 묻지 않고 시작")
     sp.add_argument("-v", "--verbose", action="store_true", help="누르는 것마다 한 줄씩 표시")
 
@@ -1029,6 +1078,8 @@ def build_parser() -> argparse.ArgumentParser:
     msub.add_parser("list", help="지도 목록")
     mp = msub.add_parser("show", help="화면과, 무엇을 누르면 어디로 가는지 보기")
     mp.add_argument("--app", metavar="번들ID", help="지도가 하나뿐이면 생략")
+    mp.add_argument("--screen", metavar="화면", help="이 화면 하나만 (화면 번호 S3이나 제목)")
+    mp.add_argument("--brief", action="store_true", help="화면 목록과 누르지 않은 것만 (--json과 함께)")
     mp = msub.add_parser("flow", help="고른 화면까지 가는 플로우를 저장")
     mp.add_argument("screen", metavar="화면", help="화면 번호(S3)나 제목")
     mp.add_argument("name", metavar="플로우이름")
@@ -1109,6 +1160,7 @@ def main(argv: list[str] | None = None) -> int:
 
     argv = [a for a in argv if a != "--json"]
     _RESULT.clear()
+    _JSON["on"] = True
     out, sys.stdout = sys.stdout, io.StringIO()
     error = None
     try:
@@ -1119,6 +1171,7 @@ def main(argv: list[str] | None = None) -> int:
         error = "인자가 잘못됐습니다. stderr의 안내를 보세요" if code else None
     finally:
         sys.stdout = out
+        _JSON["on"] = False
     doc = {"ok": code == 0, "exit": code} | ({"error": error} if error else {}) | _RESULT
     print(json.dumps(doc, ensure_ascii=False, default=str))
     return code

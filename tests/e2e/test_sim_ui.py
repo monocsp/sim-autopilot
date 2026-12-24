@@ -198,7 +198,7 @@ def test_U07_저장하고_시작하면_진행이_보이고_끝나면_완료로_�
     card = page.locator(".card").inner_text()
     assert "카운터 올리기 3회" in card and "3/3회" in card
     shot(page, "u07-done")
-    assert "화면에서 고른 기기" in card, "어느 기기에서 도는지 카드에 나온다"
+    assert "iPhone" in card and "iOS" in card, "어느 기기에서 도는지 카드에 이름으로 나온다"
     page.get_by_role("button", name="로그 보기").click()
     page.wait_for_selector(".log")
     log = page.locator(".log").inner_text()
@@ -686,7 +686,150 @@ def test_U24_플로우를_블록으로_보고_끌어서_순서를_바꾼다(page
     assert sorted(after) == sorted(before) and after != before and "스크린샷" in after[1]
     page.click("#add-scroll")
     page.wait_for_selector("#steps .editor input[id$='-max']")
-    assert "보일 때까지 아래로 스크롤" in steps(page)[-1]
+    assert "보일 때까지 아래로 스크롤" in steps(page)[3], "스텝을 열어 둔 채로 더하면 그 스텝 바로 아래에 들어간다"
+
+
+def test_U25_용어_풀이와_빠른_기록_그리고_저장본과_같아지면_변경_표시가_꺼진다(page, backend, udid):
+    backend.launch(udid, BUNDLE)
+    time.sleep(1.5)
+    page.click("#nav-build")
+    if page.locator("#words").is_hidden():
+        page.click("#words-open")
+    words = page.locator("#words").inner_text()
+    assert all(w in words for w in ("스텝", "플로우", "루프", "화면 지도"))
+    shot(page, "u25-words")
+    page.click("#words-close")
+    assert page.locator("#words").is_hidden()
+
+    page.select_option("#flow-pick", "")
+    page.wait_for_timeout(300)
+    if page.locator("#confirm-dialog[open]").count():  # 앞 시나리오에서 저장하지 않은 변경
+        page.click("#confirm-ok")
+    page.wait_for_function("document.querySelectorAll('#steps li').length === 0")
+    page.select_option("#flow-app", BUNDLE)
+    page.wait_for_timeout(2000)
+    # 바깥을 누르면 동작 고르기 창이 닫힌다
+    pick(page, "버튼 더하기")
+    page.locator("h1").click()
+    page.wait_for_selector("#popover", state="hidden")
+    assert steps(page) == []
+    # 빠른 기록: 누르는 즉시 눌리고 스텝이 쌓인다
+    before = label_of(backend, udid, "count-label")
+    page.check("#quick")
+    click_center(page, page.get_by_role("button", name="버튼 더하기", exact=True))
+    page.wait_for_function("document.querySelectorAll('#steps li').length === 1")
+    assert page.locator("#popover").is_hidden(), "동작을 묻지 않는다"
+    click_center(page, page.get_by_role("button", name="버튼 더하기", exact=True))
+    page.wait_for_function("document.querySelectorAll('#steps li').length === 2")
+    n = int(before.split(": ")[1])
+    wait_count(backend, udid, f"횟수: {n + 2}")
+    assert all(t.startswith("누르기") for t in steps(page))
+    shot(page, "u25-quick")
+    page.uncheck("#quick")
+    # 화면에서 고른 요소로 '보일 때까지 스크롤' 스텝을 만든다 (기기는 움직이지 않는다)
+    pick(page, "버튼 초기화")
+    act(page, "보일 때까지 아래로 스크롤")
+    page.wait_for_function("document.querySelectorAll('#steps li').length === 3")
+    assert "보일 때까지 아래로 스크롤" in steps(page)[2]
+    wait_count(backend, udid, f"횟수: {n + 2}")
+    # 열어 둔 스텝 아래에 쉬기를 넣는다
+    page.locator("#steps .text").nth(0).click()
+    page.wait_for_selector("#steps .editor")
+    page.click("#add-sleep")
+    page.wait_for_function("document.querySelectorAll('#steps li').length === 4")
+    assert "쉬기" in steps(page)[1], steps(page)
+
+    page.fill("#flow-name", "빠른 기록")
+    page.click("#save-flow")
+    page.wait_for_function("document.querySelector('#save-flow').textContent === '저장됨'")
+    # 스텝을 지웠다가 되돌리면 저장본과 같아지므로 '저장 안 된 변경' 표시가 꺼진다
+    page.get_by_role("button", name="1번 스텝 삭제").click()
+    page.wait_for_selector("#flow-dirty:not([hidden])")
+    page.click("#flow-undo")
+    page.wait_for_function("document.querySelectorAll('#steps li').length === 4")
+    assert page.locator("#flow-dirty").is_hidden() and page.inner_text("#save-flow") == "저장됨"
+
+
+def test_U26_찍은_스크린샷과_비슷한_요소_후보와_지운_루프의_기록을_화면에서_본다(page, backend, udid, workdir):
+    (workdir / "flows").mkdir(exist_ok=True)
+    (workdir / "flows" / "찍기.yaml").write_text(
+        f"app: {BUNDLE}\nsteps:\n- launch\n- tap: {{id: add-button}}\n- wait_visible: {{id: count-label}}\n"
+        "- screenshot: 더한 뒤\n", encoding="utf-8")
+    (workdir / "flows" / "오타.yaml").write_text(
+        f"app: {BUNDLE}\nsteps:\n- launch\n- tap: {{label: 더 하기, timeout: 1}}\n", encoding="utf-8")
+    page.wait_for_timeout(1800)
+    page.click("#nav-loops")
+    for flow, name in (("찍기", "찍는 루프"), ("오타", "오타 루프")):
+        page.click("#new-loop")
+        page.wait_for_selector("#loop-dialog[open]")
+        page.select_option("#lf-flow", flow)
+        page.fill("#lf-times", "2" if flow == "찍기" else "1")
+        page.fill("#lf-name", name)
+        page.click("#lf-save-start")
+        page.locator(".card", has_text=name).locator(".pill.done, .pill.failed").wait_for(timeout=40000)
+    card = page.locator(".card", has_text="찍는 루프")
+    card.get_by_role("button", name="찍은 스크린샷 2장").click()
+    card.locator(".shots-row img").first.wait_for()
+    page.wait_for_function("[...document.querySelectorAll('.shots-row img')].every((i) => i.complete && i.naturalWidth > 100)")
+    assert card.locator(".shots-row img").count() == 2
+    shot(page, "u26-shots")
+    # 실패한 루프: 그때 화면에 있던 비슷한 요소를 단추로 내놓는다
+    bad = page.locator(".card", has_text="오타 루프")
+    bad.get_by_role("button", name="플로우 열어 고치기").click()
+    if page.locator("#confirm-dialog[open]").count():
+        page.click("#confirm-ok")
+    page.wait_for_selector("#view-build:not([hidden])")
+    result = page.locator("#flow-result")
+    assert "비슷한 것이 있었습니다" in result.inner_text()
+    shot(page, "u26-similar")
+    result.get_by_role("button", name="“더하기”", exact=False).click()
+    page.wait_for_function("document.querySelector('#steps').textContent.includes('add-button')")
+    # 루프를 지워도 마지막 실행은 화면에 남는다
+    page.click("#nav-loops")
+    card.get_by_role("button", name="삭제").click()
+    page.wait_for_selector("#confirm-dialog[open]")
+    assert "지운 루프의 지난 실행" in page.locator("#confirm-dialog").inner_text()
+    page.click("#confirm-ok")
+    gone = page.locator(".orphans")
+    gone.wait_for(timeout=10000)
+    page.wait_for_function("document.querySelector('.orphans').textContent.includes('찍는 루프')", timeout=10000)
+    assert "찍는 루프" in gone.inner_text() and "성공 2" in gone.inner_text()
+    shot(page, "u26-orphans")
+
+
+def test_U27_지도를_다시_만들어도_짜던_순서를_옮겨_온다(page):
+    page.click("#nav-map")
+    page.wait_for_selector("#map-mode:not([hidden])")  # 앞 시나리오가 흐름도 보기로 두었으면 카드는 숨어 있다
+    page.locator("#map-mode label", has_text="흐름도와 순서 짜기").click()
+    page.wait_for_selector("#map-diagram svg .dg-node")
+    if page.locator("#route-clear").is_enabled():
+        page.click("#route-clear")
+    page.locator("#route-spots .spot[title^='목록 →']").click()
+    page.wait_for_function("document.querySelector('#route-here').textContent.includes('목록')")
+    page.locator("#route-picks button", has_text="이용 안내").click()
+    page.locator("[data-route-add=sleep]").click()
+    page.wait_for_function("document.querySelectorAll('#route-blocks li[draggable]').length === 3")
+    before = page.locator("#route-blocks li[draggable]").all_inner_texts()
+    # 지도를 다시 만든 것처럼: 화면 번호가 밀리고 지도의 시작 시각이 달라진다
+    page.evaluate("""() => {
+      const doc = M.doc, last = doc.screens.length + 1;
+      const rename = (id) => (id === "S1" ? id : /^S\\d+$/.test(id) ? "S" + (last + 2 - Number(id.slice(1))) : id);
+      for (const s of doc.screens) {
+        s.id = rename(s.id);
+        for (const a of s.actions) a.result = rename(a.result);
+        for (const e of s.path) e.to = rename(e.to);
+      }
+      doc.started = doc.started + 1;
+      renderMap(doc);
+    }""")
+    page.wait_for_function("document.querySelector('#toast').textContent.includes('옮겨 왔습니다')")
+    after = page.locator("#route-blocks li[draggable]")
+    assert after.count() == 3 and page.locator("#route-blocks li.broken").count() == 0
+    assert "이용 안내" in after.nth(1).inner_text() and "이용 안내" in before[1]
+    assert page.locator("#route-warn").inner_text().strip() == ""
+    shot(page, "u27-draft-moved")
+    page.reload()  # 손댄 지도를 버리고 서버의 지도로 돌아간다
+    page.wait_for_selector("#map-mode:not([hidden])", timeout=20000)
 
 
 def test_U22_진행_중에_자바스크립트_오류가_없었다(page):

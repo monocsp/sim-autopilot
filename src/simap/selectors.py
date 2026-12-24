@@ -237,6 +237,36 @@ def suggest(el: Element, screen: Screen) -> dict:
     return {"point": [round(fx, 3), round(fy, 3)]}
 
 
+def similar(elements: list[dict], target: dict, limit: int = 3) -> list[dict]:
+    """못 찾은 셀렉터와 가장 비슷한 요소들. 실패한 뒤 무엇으로 고칠지 알려 주는 데 쓴다."""
+    from difflib import SequenceMatcher
+
+    wanted = [str(target[k]) for k in ("label", "label_contains", "id", "value") if target.get(k)]
+    if not wanted:
+        return []
+    squeeze = lambda t: "".join(str(t).split()).lower()
+    scored = []
+    for el in elements:
+        texts = [t for t in (el.get("label"), el.get("id"), el.get("value")) if t]
+        if not texts:
+            continue
+        score = max(SequenceMatcher(None, squeeze(w), squeeze(t)).ratio() for w in wanted for t in texts)
+        if score >= 0.6:
+            scored.append((score, el))
+    scored.sort(key=lambda x: -x[0])
+    out, seen = [], set()
+    for score, el in scored:
+        pick = {"id": el["id"]} if el.get("id") else {"label": el["label"], "type": el["type"]} if el.get("label") else None
+        key = str(pick)
+        if not pick or key in seen:
+            continue
+        seen.add(key)
+        out.append({"type": el.get("type"), "id": el.get("id"), "label": el.get("label"), "selector": pick})
+        if len(out) >= limit:
+            break
+    return out
+
+
 def stability(sel: dict) -> str:
     """셀렉터가 얼마나 덜 깨지는지: stable, label, order, point."""
     if "point" in sel:

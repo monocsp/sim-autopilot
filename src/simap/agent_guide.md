@@ -102,7 +102,11 @@ simap --json run 이름 --until-visible "목표 달성" --max-minutes 10
 ```
 
 결과의 `run`: `status`(done 완료, failed 실패, stopped 중단, exhausted 조건 미충족), `iteration`, `ok`, `failed`,
-`failures[]`(`iteration`, `step`, `label`, `error`, `screenshot_path`, `elements_path`), `run_dir`, `screenshots[]`.
+`failures[]`(`iteration`, `step`, `label`, `error`, `target`, `candidates[]`, `screenshot_path`, `elements_path`),
+`last_steps[]`, `run_dir`, `screenshots[]`.
+`candidates`는 실패한 순간의 화면에서 `target`과 이름이 비슷했던 요소다(`type`, `id`, `label`, `selector`). 띄어쓰기나
+오타 때문에 못 찾은 것이면 그 `selector`로 바꾼다. 비어 있으면 그 화면에 비슷한 것이 없었다는 뜻이니 화면부터 다시 본다.
+`last_steps`는 마지막 회차의 스텝별 기록이다(`step`, `label`, `result` ok·fail·skip, `seconds`, `expect_text`가 읽은 `read`).
 `screenshots`는 `screenshot` 스텝이 남긴 PNG의 경로다. `elements_path`의 JSON은 실패한 순간의 요소 배열이다
 (`type`, `id`, `label`, `value`, 위치. `selector`는 없다). `status`가 done이어도 화면이 맞는지는 플로우의
 확인 스텝만큼만 보장되니, 중요한 결과는 `expect_text`로 확인하거나 스크린샷을 열어 본다.
@@ -127,21 +131,24 @@ simap --json loop list | show 루프이름 | edit 루프이름 --times 50 | rm �
 ## 6. 앱을 모를 때: 탐색
 
 ```
-simap --json explore --app 번들ID --yes --max-minutes 5
-simap --json map show --app 번들ID          # 화면과, 무엇을 누르면 어디로 가는지
-simap --json map flow S3 이름 --app 번들ID   # S3 화면까지 가는 플로우를 저장
+simap --json explore --app 번들ID --yes --max-minutes 5 --skip 저장 --skip 공유
+simap --json map show --brief --app 번들ID          # 화면 목록(id, title, path), skipped[], external[], complete
+simap --json map show --screen S3 --app 번들ID      # 화면 하나: 무엇을 누르면 어디로 가는지 (제목으로도 찾음)
+simap --json map show --app 번들ID                  # 지도 전체 (수십 KB)
+simap --json map flow S3 이름 --app 번들ID           # S3 화면까지 가는 플로우를 저장
 ```
 
 탐색은 버튼을 실제로 누른다. 이름이 위험해 보이는 버튼(삭제, 결제, 로그아웃 등)만 누르지 않고 기록한다.
-"저장", "공유", 외부 링크처럼 이름으로 걸러지지 않는 버튼은 눌린다. 그래서 실제 계정이나 지우면 안 되는 데이터가
-있는 앱이면 사용자에게 먼저 묻는다.
+"저장", "공유", 외부 링크처럼 이름으로 걸러지지 않는 버튼은 눌린다. 누르면 안 되는 것이 더 있으면
+`--skip 글자`를 여러 번 준다(이름이나 id에 그 글자가 들면 누르지 않는다). 실제 계정이나 지우면 안 되는 데이터가
+있는 앱이면 사용자에게 먼저 묻는다. 탐색 뒤에는 `skipped[]`(누르지 않은 것과 이유)와 `external[]`(다른 앱으로 나간 것)을 확인한다.
 
-- `explore`는 `--max-minutes`를 거의 다 쓰고, 끝날 때까지 아무것도 출력하지 않는다. 명령의 제한 시간을 그보다 길게 잡는다.
-  탐색은 루프가 아니어서 `status`에 나오지 않는다.
+- `explore`는 `--max-minutes`를 거의 다 쓴다. 명령의 제한 시간을 그보다 길게 잡는다. 도는 동안 stdout은 비어 있고,
+  새 화면을 찾을 때마다 stderr에 한 줄씩 나온다. 탐색은 루프가 아니어서 `status`에 나오지 않는다.
 - `map show`의 `map.screens[]`: `id`(S1…), `title`, `actions[]`. 각 action의 `result`는 도착한 화면의 id이거나
   `same`(화면이 그대로), `skipped`(누르지 않음. `reason`에 이유), `external`(다른 앱으로 나감), `unreachable`,
   `pending`(한도 때문에 아직 안 눌러 봄)이다. `skipped`에는 `selector`가 없을 수 있다.
-- `stop_reason`이 한도에 닿았다고 하면 지도는 일부만 담고 있다(`stats.pending`이 남은 수).
+- `complete`가 false이면 한도나 오류로 도중에 끝난 지도다(`stop_reason`에 이유, `stats.pending`이 못 눌러 본 수).
 
 ## 막혔을 때
 
