@@ -1,0 +1,141 @@
+# simap 에이전트 안내
+
+simap은 iOS 시뮬레이터의 앱을 누르고 밀고 입력하는 명령줄 도구다. 실행에는 LLM이 끼지 않는다.
+에이전트는 화면을 읽어 플로우(YAML)를 쓰고, simap이 그 플로우를 그대로 되풀이한다.
+
+## 규칙
+
+- 모든 명령에 `--json`을 붙인다(명령 앞이든 뒤든). stdout에는 JSON 한 줄만 나오고, 표나 진행 글은 나오지 않는다.
+  - 성공: `{"ok": true, "exit": 0, ...}` / 실패: `{"ok": false, "exit": 1, "error": "이유"}`
+  - 종료 코드: 0 성공, 1 실패, 2 인자 오류, 130 중단됨.
+- `--dir 폴더`로 작업 폴더를 정한다. 플로우는 `폴더/flows/이름.yaml`, 실행 기록은 `폴더/.simap/runs/`에 쌓인다.
+- 묻는 명령은 쓰지 않는다: `simap record`, 옵션 없는 `simap loop add`, `--yes` 없는 `simap explore`.
+- 조작은 실제로 일어나고 되돌릴 수 없다. simap은 눌렀는지 모를 때 다시 누르지 않는다. 에이전트도 실패한 `do`를
+  화면을 다시 읽지 않고 되풀이하지 않는다.
+- 삭제·결제·로그아웃처럼 되돌릴 수 없는 버튼은 사용자가 시킨 때에만 누른다.
+
+## 1. 준비 확인
+
+```
+simap --json doctor          # axe, booted[], input_locked[]
+simap --json devices --booted   # 켜진 기기. 없으면 --booted를 빼고 목록을 본 뒤 simap boot "기기 이름"
+simap --json apps            # 설치한 앱의 name, bundle (--all이면 기본 앱도)
+simap --json install 경로.app --launch
+```
+
+`doctor`가 실패하고 `axe`가 false이면 `simap setup`을 한 번 돌린다(도구를 내려받으므로 사용자에게 먼저 알린다).
+
+## 2. 화면 읽기
+
+```
+simap --json tree --shot /절대/경로/now.png
+```
+
+`elements[]`의 각 항목: `n`, `type`, `id`, `label`, `value`, `enabled`, `frame [x, y, w, h]`, `on_screen`, `selector`.
+`selector`는 지금 화면에서 그 요소 하나만 가리키도록 simap이 고른 것이니 플로우에 그대로 옮겨 적는다.
+같은 요소라도 화면에 따라 추천이 달라질 수 있다(다른 화면에 같은 라벨이 또 있으면 id를 고른다). 여러 화면에서
+누르는 요소는 `id`가 있으면 `id`를 쓴다. `on_screen`이 false이면 화면 밖에 있어 누를 수 없으니 `scroll_to`를 먼저 둔다.
+`--shot`은 생략할 수 있다. 요소 목록으로 화면을 알 수 없을 때(이미지, 웹뷰, 게임)만 찍어서 본다.
+
+## 3. 한 번 해 보기
+
+```
+simap --json do 'launch: dev.simap.demo'
+simap --json do 'tap: {id: add-button}'
+simap --json do 'type: 홍길동'
+simap --json do 'swipe: up'
+simap --json do 'expect_text: {id: count-label, equals: "횟수: 1"}' --timeout 5
+```
+
+스텝 문법은 플로우 파일의 한 줄과 같다(YAML이나 JSON). `do`는 그 스텝을 지금 화면에 한 번 실행하고 끝난다.
+`--tree`를 붙이면 실행한 뒤의 화면(`screen`, `elements`)을 함께 주므로 `tree`를 따로 부르지 않아도 된다.
+화면이 늦게 바뀌는 조작이면 바뀌기 전의 화면이 올 수 있으니, 기대한 요소가 없으면 `tree`로 다시 읽는다.
+
+## 4. 플로우 쓰기
+
+```yaml
+app: dev.simap.demo        # launch가 실행할 앱
+steps:
+  - launch                 # 맨 앞에 둔다. 없으면 실행할 때의 화면에서 시작한다. `launch: 번들ID`로 다른 앱도 된다
+  - tap: {id: add-button}
+  - tap: {label: 확인, type: Button, nth: 2}
+  - long_press: {id: photo, seconds: 2}
+  - type: 홍길동 Test
+  - swipe: up              # 손가락을 위로. down, left, right
+  - scroll_to: {label: 이용 약관}       # 보일 때까지 아래로 내림. max: 10
+  - wait_visible: {id: result, timeout: 20}
+  - wait_gone: 불러오는 중              # 글자 하나는 label
+  - expect_text: {id: count-label, equals: '횟수: 3'}   # contains도 가능
+  - sleep: 1.5
+  - press: home            # lock, enter, backspace, escape, tab
+  - screenshot: 결과
+```
+
+- 요소는 `id` → `label` → `label`+`type` → `nth` → `point: [0.5, 0.8]`(화면 비율) 순으로 덜 깨진다.
+- 조건에 맞는 요소가 없거나 둘 이상이면 그 스텝은 실패한다. 다른 방법으로 대신 누르지 않는다.
+  예외 하나: 버튼과 그 안의 글자처럼 한 요소가 나머지를 모두 품고 있으면(화면 높이의 1/4 이하) 바깥 요소 하나로 본다.
+  그래서 `tree`에 같은 라벨이 Button과 StaticText로 겹쳐 나와도 `label`만으로 눌린다.
+- `launch`는 앱을 껐다 켠다. 메모리의 상태와 화면 위치는 처음으로 돌아가지만, 앱이 저장해 둔 데이터와 로그인은 남는다.
+- 요소는 기본 10초까지 기다린다. 화면이 바뀌는 조작 뒤에는 `sleep` 대신 `wait_visible`을 둔다.
+- 끝에는 `expect_text`나 `wait_visible`을 두어 정말 됐는지 확인한다. `tap`과 `type`은 보내기만 하고 확인하지 않는다.
+- `optional: true`는 요소가 없으면 건너뛰고, `on_success: done`은 그 스텝이 성공하면 루프를 완료로 끝낸다.
+
+저장과 검사:
+
+```
+simap --json flow check 파일.yaml            # 문법만 검사. 기기를 건드리지 않음
+simap --json flow add 파일.yaml --name 이름   # 작업 폴더에 저장 (--force로 덮어쓰기, 파일 대신 -는 표준 입력)
+simap --json flow list | show 이름 | rm 이름
+```
+
+`flow check`와 `flow add`의 `notes[]`는 문법은 맞지만 잘못 돌기 쉬운 곳이다(확인 없이 끝남, 조작 바로 뒤의 스크린샷 등).
+비어 있지 않으면 고친다. `--name`을 주지 않으면 파일 이름이 플로우 이름이 된다.
+
+## 5. 실행
+
+```
+simap --json run 이름                       # 1회
+simap --json run 이름 --times 5 --pause 1   # 5회. --keep-going이면 실패해도 계속
+simap --json run 이름 --until-visible "목표 달성" --max-minutes 10
+```
+
+결과의 `run`: `status`(done 완료, failed 실패, stopped 중단, exhausted 조건 미충족), `iteration`, `ok`, `failed`,
+`failures[]`(`iteration`, `step`, `label`, `error`, `screenshot`, `elements`), `run_dir`, `screenshots[]`.
+`screenshots`는 `screenshot` 스텝이 `run_dir`에 남긴 파일 이름이다. `status`가 done이어도 화면이 맞는지는 플로우의
+확인 스텝만큼만 보장되니, 중요한 결과는 `expect_text`로 확인하거나 스크린샷을 열어 본다.
+실패하면 `run_dir` 안의 `screenshot`(PNG)과 `elements`(JSON)가 실패한 순간의 화면이다. `error`와 함께 읽고
+그 스텝을 고친 뒤 `flow add --force`로 다시 저장해 돌린다.
+
+오래 도는 것은 루프로 등록해 백그라운드로 돌린다.
+
+```
+simap --json loop add 루프이름 --flow 플로우이름 --times 200 --keep-going
+simap --json start 루프이름 -b      # run.run_id, run.run_dir
+simap --json status 루프이름        # run.status가 starting·running이면 도는 중
+simap --json stop 루프이름 --now
+simap --json loop list | show 루프이름 | edit 루프이름 --times 50 | rm 루프이름
+```
+
+루프 이름은 플로우 이름과 따로 관리된다(같아도 된다). `loop add`에는 `--times`나 `--max-minutes` 중 하나가 꼭 있어야 한다.
+
+기기 하나에서는 한 번에 하나만 실행된다. 다른 실행이 있으면 오류로 알려 준다.
+
+## 6. 앱을 모를 때: 탐색
+
+```
+simap --json explore --app 번들ID --yes --max-minutes 5
+simap --json map show --app 번들ID          # 화면과, 무엇을 누르면 어디로 가는지
+simap --json map flow S3 이름 --app 번들ID   # S3 화면까지 가는 플로우를 저장
+```
+
+탐색은 버튼을 실제로 누른다. 위험해 보이는 버튼(삭제, 결제, 로그아웃 등)은 누르지 않고 기록만 한다.
+로그인된 실제 계정이 있는 앱이면 사용자에게 먼저 묻는다.
+
+## 막혔을 때
+
+- `error`에 "입력이 잠겨"가 있으면: `tree --shot`으로 화면이 멀쩡한지 본 뒤 `simap doctor --unlock-input`.
+  되풀이되면 사용자에게 시뮬레이터를 껐다 켜 달라고 한다.
+- "조건에 맞는 요소가 N개": `tree`의 `selector`를 쓰거나 `type`, `nth`를 더한다.
+- "요소가 없습니다": `tree`로 지금 화면을 읽는다. 아래에 있으면 `scroll_to`, 늦게 뜨면 `timeout`을 늘린다.
+- Safari나 웹뷰 안의 요소는 잡히지 않는다. 스크린샷을 보고 `point`로 누른다.
+- 한글 입력에는 시뮬레이터 키보드에 한국어(두벌식)가 추가돼 있어야 한다.
