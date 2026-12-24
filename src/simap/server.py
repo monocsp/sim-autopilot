@@ -12,7 +12,7 @@ from importlib import resources
 from pathlib import Path
 from urllib.parse import parse_qs, unquote, urlparse
 
-from . import flow as flowmod, loops as loopmod, schedule, selectors as sel
+from . import explore, flow as flowmod, loops as loopmod, schedule, selectors as sel
 from .errors import SimapError
 from .loops import ACTIVE, Loop, Workspace
 from .runner import Runner
@@ -26,6 +26,7 @@ class App:
         self.input_lock = threading.Lock()  # 시뮬레이터 조작은 한 번에 하나씩
         self.scheduler_on = False
         self._scheduler_stop = threading.Event()
+        self.exploring: dict | None = None  # 진행 중이거나 방금 끝난 화면 탐색
 
     def start_scheduler(self, interval: float = 5.0) -> None:
         """예약된 루프를 이 서버가 켜져 있는 동안 때맞춰 시작한다."""
@@ -224,6 +225,83 @@ class App:
                     out.append({"selector": target, "text": sel.describe(target), "flow": name})
         return out
 
+    # 화면 탐색
+    def maps(self) -> dict:
+        job = self.exploring
+        progress = {k: job[k] for k in ("app", "running", "screens", "taps", "last", "error")} if job else None
+        return {"maps": explore.list_maps(self.ws), "exploring": progress, "warning": explore.WARNING}
+
+    def start_explore(self, body: dict) -> dict:
+        """확인을 받은 요청만 시작한다. 탐색은 버튼을 실제로 누른다."""
+        if body.get("confirmed") is not True:
+            raise SimapError("탐색은 앱의 버튼을 실제로 누릅니다. 경고를 확인한 뒤 시작하세요")
+        if self.exploring and self.exploring["running"]:
+            raise SimapError(f"이미 {self.exploring['app']}을(를) 탐색하고 있습니다")
+        app_id = str(body.get("app") or "")
+        out = explore.map_dir(self.ws, app_id)
+        udid = self.device()["udid"]
+        defaults = explore.Options()
+        limits = {}
+        for key, low, high in (("max_screens", 1, 200), ("max_depth", 1, 20), ("max_actions", 1, 2000),
+                               ("max_minutes", 0.1, 120)):
+            value = body.get(key, getattr(defaults, key))
+            if isinstance(value, bool) or not isinstance(value, (int, float)) or not low <= value <= high:
+                raise SimapError(f"{key}는 {low}~{high} 사이의 숫자여야 합니다")
+            limits[key] = value if key == "max_minutes" else int(value)
+        lock = loopmod.DeviceLock(udid, f"{app_id} 화면 탐색")
+        lock.acquire()
+        stop = threading.Event()
+        job = {"app": app_id, "running": True, "screens": 0, "taps": 0, "last": "앱을 실행하는 중", "error": None,
+               "stop": stop}
+
+        def on_event(event):
+            if event["kind"] == "screen":
+                job["screens"] += 1
+                job["last"] = f"새 화면: {event['title']}"
+            elif event["kind"] == "tap":
+                job["taps"] += 1
+                job["last"] = f"{event['screen']}에서 누름: {event['label']}"
+            else:
+                job["last"] = f"권한 요청을 거절함: {event['text']}"
+
+        def work():
+            try:
+                explore.Explorer(self.backend, udid, app_id, out, options=explore.Options(**limits),
+                                 on_event=on_event, stop=stop.is_set).run()
+            except Exception as e:  # 스레드가 조용히 죽지 않고 화면에 이유가 보이도록
+                job["error"] = str(e) or type(e).__name__
+            finally:
+                lock.release()
+                job["running"] = False
+
+        self.exploring = job
+        threading.Thread(target=work, daemon=True, name="simap-explore").start()
+        return {"ok": True}
+
+    def stop_explore(self) -> dict:
+        if not (self.exploring and self.exploring["running"]):
+            raise SimapError("진행 중인 탐색이 없습니다")
+        self.exploring["stop"].set()
+        self.exploring["last"] = "멈추는 중"
+        return {"ok": True}
+
+    def map_file(self, app_id: str, fname: str) -> tuple[bytes, str]:
+        if "/" in fname or fname.startswith(".") or not fname.endswith(".png"):
+            raise SimapError("볼 수 없는 파일입니다")
+        path = explore.map_dir(self.ws, app_id) / fname
+        if not path.exists():
+            raise SimapError("파일이 없습니다")
+        return (path.read_bytes(), "image/png")
+
+    def map_flow(self, app_id: str, body: dict) -> dict:
+        name = flowmod.check_name(str(body.get("name") or ""), "플로우 이름")
+        if name in self.ws.flow_names() and not body.get("overwrite"):
+            raise SimapError(f"'{name}' 플로우가 이미 있습니다. 다른 이름을 쓰세요")
+        doc = explore.load_map(self.ws, app_id)
+        flow = explore.flow_to(doc, explore.find_screen(doc, str(body.get("screen") or "")), name)
+        self.ws.save_flow(flow)
+        return {"name": name, "steps": [flowmod.label(step) for step in flow.steps]}
+
     def stop_run(self, run_id: str, body: dict) -> dict:
         loopmod.request_stop(self.ws, run_id, body.get("mode", "after"))
         return self.ws.read_run(run_id)
@@ -311,6 +389,16 @@ def make_handler(app: App, port: int):
                 return app.select_device(self._body())
             if m == ("POST", "install"):
                 return app.install(self._body())
+            if m == ("GET", "maps") and len(p) == 1:
+                return app.maps()
+            if m == ("GET", "maps") and len(p) == 3:
+                return app.map_file(p[1], p[2])
+            if m == ("POST", "maps") and len(p) == 3 and p[2] == "flow":
+                return app.map_flow(p[1], self._body())
+            if (method, *p) == ("POST", "explore"):
+                return app.start_explore(self._body())
+            if (method, *p) == ("POST", "explore", "stop"):
+                return app.stop_explore()
             if p[:1] == ["flows"] and len(p) >= 2:
                 name = p[1]
                 if method == "GET" and len(p) == 2:
