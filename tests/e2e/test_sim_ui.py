@@ -629,8 +629,8 @@ def test_U23_지도에서_버튼을_골라_순서를_짜고_흐름도로_본다(
     page.wait_for_function("document.querySelector('#route-warn').textContent.trim() === ''")
 
     page.click("#route-save")
-    page.wait_for_function("document.querySelector('#toast').textContent.includes('이름을 지어 봤습니다')")
-    assert page.input_value("#route-name").endswith("까지"), "이름을 안 적으면 도착 화면 이름으로 지어 준다"
+    page.wait_for_selector("#route-name-hint:not([hidden])")
+    assert page.input_value("#route-name") == "이용 안내 다녀오기", "이름을 안 적으면 가장 깊이 들어간 화면으로 지어 준다"
     assert not (workdir / "flows" / (page.input_value("#route-name") + ".yaml")).exists()
     page.fill("#route-name", "지도-순서")
     page.keyboard.press("Enter")

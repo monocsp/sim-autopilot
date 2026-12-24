@@ -186,7 +186,7 @@ ul.picks button { width: 100%; text-align: left; display: flex; gap: 8px; justif
 ul.picks button.hover { border-color: #ffb000; }
 ul.picks .to { font-size: 12px; color: var(--muted); white-space: nowrap; }
 ul.picks li.off { font-size: 13px; color: var(--muted); padding: 2px 4px; }
-#map-diagram { overflow: auto; border: 1px solid var(--line); border-radius: 6px; background: var(--bg); max-height: 460px; }
+#map-diagram { overflow: auto; border: 1px solid var(--line); border-radius: 6px; background: var(--bg); max-height: min(72vh, 760px); }
 #map-diagram svg { display: block; }
 .dg-node rect { fill: var(--panel); stroke: var(--field); stroke-width: 1; }
 .dg-node.overlay rect { stroke-dasharray: 5 3; }
@@ -308,7 +308,8 @@ details .body { display: grid; gap: 12px; margin-top: 10px; }
       <div class="fields">
         <div>
           <label for="flow-pick">열려 있는 플로우</label>
-          <select id="flow-pick" name="flow-pick" autocomplete="off"></select>
+          <div class="row"><select id="flow-pick" name="flow-pick" autocomplete="off" class="grow"></select>
+            <button id="delete-flow" class="quiet danger" hidden title="지금 열려 있는 플로우를 삭제합니다">삭제</button></div>
         </div>
         <div>
           <label for="flow-name">이름</label>
@@ -351,7 +352,7 @@ details .body { display: grid; gap: 12px; margin-top: 10px; }
         <button id="run-flow" title="1번 스텝부터 끝까지 지금 기기에서 실행합니다">전체 실행해 보기</button>
         <button id="stop-flow" hidden>멈추기</button>
         <span class="grow"></span>
-        <button id="delete-flow" class="quiet danger" hidden>플로우 삭제</button>
+        <span id="flow-dirty" class="small muted" hidden>저장 안 된 변경이 있습니다</span>
         <button id="save-flow">저장</button>
         <button id="loop-flow">저장하고 루프 등록…</button>
       </div>
@@ -419,6 +420,7 @@ details .body { display: grid; gap: 12px; margin-top: 10px; }
             <input type="text" id="route-name" name="route-name" class="grow" autocomplete="off" maxlength="60" placeholder="플로우 이름" aria-label="저장할 플로우 이름">
             <button class="primary" id="route-save">플로우로 저장</button>
           </div>
+          <p id="route-name-hint" class="small muted" role="status" hidden>이름을 지어 봤습니다. 이대로 좋으면 ‘플로우로 저장’을 한 번 더 누르거나 Enter를 치세요. 아니면 고쳐 적으세요.</p>
           <div class="result ok" id="route-result" role="status" hidden></div>
         </div>
       </div>
@@ -782,9 +784,6 @@ function openPopover(el, others) {
 }
 document.addEventListener("keydown", (e) => {
   if (e.key === "Escape" && !$("popover").hidden) closePopover(true);
-  if ((e.metaKey || e.ctrlKey) && e.key === "z" && undo && !/^(INPUT|SELECT|TEXTAREA)$/.test(document.activeElement.tagName)) {
-    e.preventDefault(); undoRemove();
-  }
 });
 
 // 끌어서 스와이프, 눌러서 요소 고르기
@@ -954,6 +953,7 @@ function launchToFront() {
   const f = S.flow, last = f.steps.length - 1;
   if (last > 0) for (const arr of [f.steps, f.labels, f.tags]) moveItem(arr, last, 0);
   renderFlow("step-0-text");
+  if (last > 0) flowHist.squash();
 }
 $("add-launch").onclick = async () => {
   if (!S.flow.app) { $("flow-app").focus(); return toast("먼저 앱을 고르세요", true); }
@@ -982,6 +982,9 @@ function makeHistory(read, write) {
   return {
     track() { const now = JSON.stringify(read()); if (last !== null && now !== last) { past.push(last); if (past.length > 50) past.shift(); } last = now; return past.length; },
     reset() { past.length = 0; last = JSON.stringify(read()); },
+    squash() { if (past.length) past.pop(); },  // 한 번의 조작이 두 번 그려졌을 때 가운데 모습을 뺀다
+    dump() { return past.slice(-10); },
+    load(items) { past.length = 0; for (const x of items || []) if (typeof x === "string") past.push(x); },
     undo() { if (!past.length) return false; last = past.pop(); write(JSON.parse(last)); return true; },
     get size() { return past.length; },
   };
@@ -1026,7 +1029,9 @@ function renderFlow(focus) {
   $("save-flow").disabled = saved;
   $("save-flow").className = saved ? "" : "primary";
   $("loop-flow").textContent = saved ? "이 플로우로 루프 등록…" : "저장하고 루프 등록…";
-  $("loop-flow").className = saved ? "primary" : "";
+  $("loop-flow").className = saved && S.ranOk ? "primary" : "";
+  $("run-flow").className = saved && !S.ranOk ? "primary" : "";
+  $("flow-dirty").hidden = !(f.original && f.dirty);
   $("loop-flow").disabled = !f.steps.length;
   $("delete-flow").hidden = !f.original;
   $("run-flow").disabled = !f.steps.length || !!S.testRun;
@@ -1044,12 +1049,13 @@ function selToText(sel) {
 }
 function textToSel(text) {
   text = text.trim();
-  const quoted = text.match(/^(?:#(\S+)\s*)?(?:[“"]([^”"]+)[”"])?\s*([A-Z][A-Za-z]+)?$/);
+  const quoted = text.match(/^(?:#(\S+)\s*)?(?:[“"]([^”"]+)[”"])?\s*([A-Z][A-Za-z]+)?(?:\s*(\d+)번째)?$/);
   if (quoted && (quoted[1] || quoted[2]) && (text[0] === "#" || /^[“"]/.test(text))) {
     const sel = {};
     if (quoted[1]) sel.id = quoted[1];
     if (quoted[2]) sel.label = quoted[2];
     if (quoted[3]) sel.type = quoted[3];
+    if (quoted[4]) sel.nth = Number(quoted[4]);
     return sel;
   }
   const KEYS = ["id", "label", "label_contains", "value", "type", "nth", "point"];
@@ -1161,12 +1167,7 @@ function removeStep(i) {
   t.replaceChildren(h("span", {}, `${i + 1}번 스텝을 삭제했습니다`), h("button", { type: "button", onclick: undoRemove }, "되돌리기"));
   toastTimer = setTimeout(() => { hideToast(); undo = null; }, 10000);
 }
-function undoRemove() {
-  if (!undo) return;
-  const f = S.flow, u = undo; undo = null;
-  f.steps.splice(u.i, 0, u.step); f.labels.splice(u.i, 0, u.label); f.tags.splice(u.i, 0, u.tag);
-  hideToast(); renderFlow(`step-${u.i}-text`);
-}
+function undoRemove() { undo = null; hideToast(); flowHist.undo(); }
 async function runOne(i) {
   if (S.acting) return;
   setActing(true); S.stepStatus = { [i]: "running" }; renderFlow();
@@ -1175,6 +1176,7 @@ async function runOne(i) {
   finally { setActing(false); renderFlow(`step-${i}-run`); refreshScreen(); }
 }
 function setResult(kind, text, ...extra) {
+  if (!text) S.ranOk = false;
   const r = $("flow-result");
   r.hidden = !text; r.className = "result " + (kind || ""); r.replaceChildren(...(text ? [h("div", {}, nice(text)), ...extra.filter(Boolean)] : []));
 }
@@ -1187,7 +1189,7 @@ async function retarget(i, target) {
   } catch (e) { fail(e); }
 }
 // 실패 문구에서 할 일을 뽑아 단추로 내놓는다
-function failHelp(i, error) {
+function failHelp(i, error, fromLoop) {
   const step = S.flow.steps[i]; if (!step) return null;
   const acts = [];
   const cand = error.match(/후보: (.+?)(?: \(\d+초 기다림\))?$/);
@@ -1201,7 +1203,8 @@ function failHelp(i, error) {
   if (/화면에 없습니다/.test(error) && needsLaunch() && i === 0)
     acts.push(h("span", {}, "앱이 다른 화면에 있었을 수 있습니다."), h("button", { type: "button", onclick: () => $("fix-launch").click() }, "앱 실행을 맨 앞에 넣기"));
   else if (/화면에 없습니다/.test(error))
-    acts.push(h("span", {}, "왼쪽 화면이 실패한 순간입니다. 글자가 조금 다르지 않은지(띄어쓰기 등) 보세요."));
+    acts.push(h("span", {}, fromLoop ? "왼쪽은 지금 기기 화면이라 실패했을 때와 다를 수 있습니다. 루프 카드의 ‘실패한 순간의 화면 보기’와 견줘 보세요."
+      : "왼쪽은 지금 기기 화면입니다(방금 멈춘 자리). 글자가 조금 다르지 않은지(띄어쓰기 등) 보세요."));
   acts.push(h("button", { type: "button", onclick: () => {
     document.querySelector("input[name=fview][value=list]").checked = true; S.editingStep = i; renderFlow(`ed-${i}-target`); document.getElementById(`ed-${i}-target`)?.focus();
   } }, `${i + 1}번 스텝 고치기`));
@@ -1249,7 +1252,7 @@ function suggestName() {
   return name;
 }
 $("flow-name").addEventListener("input", (e) => { S.flow.name = e.target.value.trim(); S.flow.dirty = true; nameError(); hideToast(); renderFlow(); });
-$("flow-name").addEventListener("keydown", (e) => { if (e.key === "Enter" && !e.isComposing) { e.preventDefault(); $("save-flow").click(); } });
+$("flow-name").addEventListener("keydown", (e) => { if (e.key === "Enter" && !e.isComposing) { e.preventDefault(); const next = S.afterName === "loop" ? "loop-flow" : "save-flow"; S.afterName = null; $(next).click(); } });
 $("flow-app").addEventListener("change", (e) => { S.flow.app = e.target.value; S.flow.dirty = true; hideToast(); renderFlow(); });
 function setApp(bundle) {
   const s = $("flow-app");
@@ -1270,7 +1273,8 @@ async function saveFlow() {
   if (!f.steps.length) { toast("스텝이 하나 이상 있어야 저장할 수 있습니다", true); return false; }
   if (!f.name) {
     const el = $("flow-name"); el.value = f.name = suggestName(); f.dirty = true; el.focus(); el.select();
-    nameError("이름을 지어 봤습니다. 이대로 좋으면 Enter, 아니면 고쳐 적으세요.", true); renderFlow(); return false;
+    nameError(S.afterName === "loop" ? "이름을 지어 봤습니다. Enter를 치거나 ‘저장하고 루프 등록’을 한 번 더 누르면 이 이름으로 저장하고 이어 갑니다."
+      : "이름을 지어 봤습니다. 이대로 좋으면 Enter를 치거나 ‘저장’을 한 번 더 누르세요. 아니면 고쳐 적으세요.", true); renderFlow(); return false;
   }
   try {
     const original = f.original, renamed = original && original !== f.name;
@@ -1283,13 +1287,16 @@ async function saveFlow() {
     return false;
   }
 }
-$("save-flow").onclick = () => busy($("save-flow"), "저장하는 중…", saveFlow).then(() => renderFlow());
+$("save-flow").onclick = () => { S.afterName = null; return busy($("save-flow"), "저장하는 중…", saveFlow).then(() => renderFlow()); };
 $("loop-flow").onclick = () => busy($("loop-flow"), "여는 중…", async () => {
-  if (S.flow.dirty || !S.flow.original) { if (!await saveFlow()) return; }
+  if (S.flow.dirty || !S.flow.original) { S.afterName = "loop"; if (!await saveFlow()) return; }
+  S.afterName = null;
   show("loops"); openLoopForm(null, S.flow.original);
 }).then(() => renderFlow());
 $("delete-flow").onclick = async () => {
   const name = S.flow.original;
+  const users = S.state.loops.filter((l) => l.flow === name).map((l) => `‘${l.name}’`);
+  if (users.length) return toast(`이 플로우를 쓰는 루프가 있어 지울 수 없습니다: ${users.join(", ")}. ‘루프’ 화면에서 그 루프를 먼저 지우세요.`, true);
   if (!await confirmDialog(`‘${name}’ 플로우를 삭제할까요?`, "저장된 플로우가 삭제됩니다. 되돌릴 수 없습니다.", "플로우 삭제")) return;
   try { await api("DELETE", "flows/" + enc(name)); await refreshState(); newFlow(); toast("삭제했습니다"); } catch (e) { fail(e); }
 };
@@ -1318,7 +1325,7 @@ async function pollTestRun() {
   if (ACTIVE.includes(st.status)) { renderFlow(); refreshScreen(); setTimeout(pollTestRun, 500); return; }
   S.testRun = null; $("stop-flow").hidden = true;
   if (st.finished_by) setResult("ok", `${st.finished_by.step}번 스텝이 성공해 여기서 끝났습니다. 루프에서는 이때 ${st.finished_by.mode === "done" ? "완료로 끝납니다" : "중단됩니다"}.`);
-  else if (st.status === "done") setResult("ok", `끝까지 실행됐습니다 (스텝 ${S.flow.steps.length}개)`);
+  else if (st.status === "done") { setResult("ok", `끝까지 실행됐습니다 (스텝 ${S.flow.steps.length}개)`); S.ranOk = true; }
   else if (st.status === "exhausted") setResult("info", "끝까지 실행됐지만 끝내기 스텝은 성공하지 못했습니다. 루프에서는 다음 회차에 다시 시도합니다.");
   else if (st.status === "stopped") setResult("info", "멈췄습니다");
   else setResult("fail", t.error || st.message || st.status_text, t.failed != null && failHelp(t.failed, t.reason || ""));
@@ -1437,7 +1444,7 @@ async function stopRun(run, mode) {
   try { await api("POST", `runs/${run.run_id}/stop`, { mode }); hideToast(); await refreshState(); } catch (e) { fail(e); }
 }
 async function deleteLoop(loop) {
-  if (!await confirmDialog(`‘${loop.name}’ 루프를 삭제할까요?`, "플로우와 지난 실행 로그는 남습니다.", "루프 삭제")) return;
+  if (!await confirmDialog(`‘${loop.name}’ 루프를 삭제할까요?`, "플로우는 남습니다. 지난 실행 기록은 작업 폴더에 남지만 이 화면에서는 더 볼 수 없습니다. 되돌릴 수 없습니다.", "루프 삭제")) return;
   try { await api("DELETE", "loops/" + enc(loop.name)); await refreshState(); toast("삭제했습니다"); } catch (e) { fail(e); }
 }
 // 실패한 스텝을 표시한 채로 그 플로우를 연다
@@ -1448,7 +1455,7 @@ async function fixFlow(loop, failure) {
   if (S.flow.original !== loop.flow || !S.flow.dirty) { if (!await openFlow(loop.flow)) return; }
   show("build");
   S.stepStatus = { [failure.step - 1]: "fail" }; S.editingStep = failure.step - 1;
-  setResult("fail", `루프 ‘${loop.name}’의 ${failure.iteration}회차가 ${failure.step}번 스텝에서 실패했습니다. ${failure.error}`, failHelp(failure.step - 1, failure.error || ""));
+  setResult("fail", `루프 ‘${loop.name}’의 ${failure.iteration}회차가 ${failure.step}번 스텝에서 실패했습니다. ${failure.error}`, failHelp(failure.step - 1, failure.error || "", true));
   renderFlow(`step-${failure.step - 1}-text`);
 }
 const clock = new Intl.DateTimeFormat("ko-KR", { hour: "2-digit", minute: "2-digit", second: "2-digit", hourCycle: "h23" });
@@ -1540,8 +1547,12 @@ function describeForm() {
   const booked = $("lf-sched").value ? ` ${b.schedule ? scheduleText(b.schedule) : "예약 시각을 정하면 그때"} 자동으로 시작합니다.` : "";
   $("lf-summary").textContent = `‘${b.flow || "?"}’ 플로우를 ${rule}${pause}${failText}${dev}${booked}`;
   // 자동 이름에는 이름에 쓸 수 있는 글자만 남긴다 (따옴표나 #은 뺀다)
-  if (!S.nameTouched) $("lf-name").value = b.flow
-    ? `${b.flow} ${short}`.replace(/[^\p{L}\p{N}_ .\-]/gu, "").replace(/\s+/g, " ").trim().slice(0, 60) : "";
+  if (!S.nameTouched) {
+    let made = b.flow ? `${b.flow} ${short}`.replace(/[^\p{L}\p{N}_ .\-]/gu, "").replace(/\s+/g, " ").trim().slice(0, 56) : "";
+    const taken = new Set(S.state.loops.map((l) => l.name)), base = made;
+    for (let n = 2; made && taken.has(made); n++) made = `${base} ${n}`;
+    $("lf-name").value = made;
+  }
 }
 let matchTimer;
 function syncMode() {
@@ -1605,7 +1616,7 @@ async function fillUntilElements(current) {
 async function openLoopForm(loop, flowName, asCopy) {
   const st = S.state;
   if (!st.flows.length) { toast("먼저 ‘플로우 만들기’에서 플로우를 만들고 저장하세요", true); return; }
-  S.editing = loop && !asCopy ? loop.name : null; S.nameTouched = !!loop;
+  S.editing = loop && !asCopy ? loop.name : null; S.nameTouched = !!loop && !(asCopy && loop.name.startsWith(loop.flow + " "));
   $("loop-title").textContent = !loop ? "새 루프 등록" : asCopy ? `‘${loop.name}’ 복제` : `‘${loop.name}’ 수정`;
   $("lf-flow").replaceChildren(...st.flows.map((f) => h("option", { value: f.name }, `${f.name}${f.steps !== undefined ? ` (스텝 ${f.steps}개)` : ""}`)));
   $("lf-flow").value = loop ? loop.flow : (flowName || st.flows[0].name);
@@ -1862,7 +1873,7 @@ function renderRoute() {
   });
   $("route-save").disabled = !R.blocks.length; $("route-clear").disabled = !R.blocks.length;
   $("route-undo").disabled = !routeHist.track();
-  try { if (R.blocks.length) localStorage.setItem(draftKey(), JSON.stringify(R.blocks)); else localStorage.removeItem(draftKey()); } catch (e) { /* 저장 공간을 못 쓰면 남기지 않는다 */ }
+  try { localStorage.setItem(draftKey(), JSON.stringify({ blocks: R.blocks, past: routeHist.dump() })); } catch (e) { /* 저장 공간을 못 쓰면 남기지 않는다 */ }
   $("route-result").hidden = !R.saved;
   if (R.saved) $("route-result").replaceChildren(h("span", {}, `‘${R.saved}’ 플로우로 저장했습니다. 아직 돌려 보지는 않았습니다. `),
     h("button", { type: "button", onclick: async () => { if (await openFlow(R.saved)) show("build"); } }, "플로우 만들기에서 열어 돌려 보기"));
@@ -1893,13 +1904,16 @@ $("route-save").onclick = () => busy($("route-save"), "저장하는 중…", asy
   const doc = M.doc, name = $("route-name").value.trim();
   if (!name) {
     const walk = walkRoute(doc), end = walk.by[walk.here], taken = new Set(S.state.flows.map((f) => f.name));
-    const base = (end ? `${end.title}까지` : "새 순서").replace(/[^\w가-힣 .\-]/g, " ").trim().slice(0, 40) || "새 순서";
+    const seen = walk.rows.map((r) => walk.by[r.to]).filter(Boolean);
+    const far = seen.reduce((a, b) => (b.depth > (a ? a.depth : -1) ? b : a), null) || end;
+    const base = (far ? (far === end ? `${far.title}까지` : `${far.title} 다녀오기`) : "새 순서").replace(/[^\w가-힣 .\-]/g, " ").trim().slice(0, 40) || "새 순서";
     let made = base; for (let n = 2; taken.has(made); n++) made = `${base} ${n}`;
     const el = $("route-name"); el.value = made; el.focus(); el.select();
-    return toast("이름을 지어 봤습니다. 이대로 좋으면 Enter, 아니면 고쳐 적으세요");
+    $("route-name-hint").hidden = false;
+    return;
   }
   try {
-    hideToast();
+    hideToast(); $("route-name-hint").hidden = true;
     const res = await api("POST", `maps/${enc(doc.app)}/route`, { name, save: true,
       blocks: R.blocks.map((b) => (b.step ? { step: b.step } : { screen: b.screen, action: b.action })) });
     await refreshState(); R.saved = res.name; renderRoute();
@@ -1909,11 +1923,13 @@ $("route-name").addEventListener("keydown", (e) => { if (e.key === "Enter" && !e
 $("route-name").addEventListener("input", hideToast);
 $("map-all-edges").addEventListener("change", () => renderRoute());
 document.querySelectorAll("input[name=mapmode]").forEach((r) => r.addEventListener("change", () => renderMap(M.doc)));
+const appName = (bundle) => (S.apps || []).find((a) => a.bundle === bundle)?.name || bundle;
 async function openMap() {
   if (!M.doc && !M.data) $("map-summary").replaceChildren(h("p", { class: "empty-steps" }, "지도를 불러오는 중…"));
   if (S.state && S.state.device) {
     try {
       const { apps } = await api("GET", "apps");
+      S.apps = apps;
       const pick = $("map-app"), old = pick.value;
       pick.replaceChildren(h("option", { value: "" }, apps.length ? "앱을 고르세요" : "설치된 앱 없음"),
         ...apps.map((a) => h("option", { value: a.bundle }, `${a.name} (${a.bundle})`)));
@@ -1928,14 +1944,15 @@ async function refreshMap(force) {
   M.data = data;
   const job = data.exploring, running = !!(job && job.running);
   $("map-progress").hidden = !running;
-  if (running) $("map-progress-text").textContent = `${job.app} 탐색 중 · ${span(Date.now() / 1000 - job.started)} 지남 (길어도 ${job.max_minutes}분) · 화면 ${job.screens}개 찾음 · 누름 ${job.taps}번 · ${job.last}`;
+  if (running) $("map-progress-text").textContent = `‘${appName(job.app)}’ 탐색 중 · ${span(Date.now() / 1000 - job.started)} 지남 (길어도 ${job.max_minutes}분) · 화면 ${job.screens}개 찾음 · 누름 ${job.taps}번 · ${job.last}`;
   $("map-old").hidden = !running;
   $("map-go").disabled = running;
   const error = job && !running && job.error ? `탐색이 멈췄습니다: ${job.error}` : "";
   $("map-error").hidden = !error; $("map-error").textContent = error;
   if (M.wasRunning && !running && !error) {
     const done = data.maps.find((m) => m.app === job.app), bad = !!done && /^오류/.test(done.stop_reason);
-    toast(bad ? "탐색이 오류로 도중에 멈췄습니다. 찾은 데까지만 지도로 남겼습니다" : "탐색을 마쳤습니다", bad);
+    toast(bad ? "탐색이 오류로 도중에 멈췄습니다. 찾은 데까지만 지도로 남겼습니다"
+      : `탐색을 마쳤습니다. 화면 ${done ? done.stats.screens : "?"}개를 찾았습니다. ‘흐름도와 순서 짜기’에서 그림으로 볼 수 있습니다`, bad, true);
   }
   M.wasRunning = running;
   const pick = $("map-app");
@@ -1954,8 +1971,9 @@ function renderMap(doc) {
     const key = `${doc.app}|${doc.started}`;
     if (R.mapKey !== key) {  // 지도를 새로 만들면 번호가 달라진다. 같은 지도에서 짜던 순서는 되살린다
       R.mapKey = key; R.blocks = []; R.shot = null; R.saved = null;
-      try { const kept = JSON.parse(localStorage.getItem(draftKey()) || "[]"); if (Array.isArray(kept)) R.blocks = kept; } catch (e) { /* 없으면 빈 순서 */ }
-      routeHist.reset();
+      let past = [];
+      try { const kept = JSON.parse(localStorage.getItem(draftKey()) || "null"); if (kept && Array.isArray(kept.blocks)) { R.blocks = kept.blocks; past = kept.past; } } catch (e) { /* 없으면 빈 순서 */ }
+      routeHist.reset(); routeHist.load(past);
     }
   }
   if (!doc) {
@@ -1968,7 +1986,7 @@ function renderMap(doc) {
   const left = [["skipped", "건너뜀"], ["external", "다른 앱으로 나감"], ["unreachable", "다시 가지 못함"],
     ["pending", "아직 안 눌러 봄"], ["omitted", "비슷해서 생략"]].filter(([k]) => st[k]).map(([k, t]) => `${t} ${st[k]}개`);
   $("map-summary").replaceChildren(...[
-    h("p", {}, h("strong", {}, doc.app), ` · 화면 ${st.screens}개 · 누름 ${st.taps}번${st.scrolls ? ` · 내림 ${st.scrolls}번` : ""} · ${span(doc.ended - doc.started)} 걸림`),
+    h("p", {}, h("strong", {}, appName(doc.app)), ` · 화면 ${st.screens}개 · 누름 ${st.taps}번${st.scrolls ? ` · 내림 ${st.scrolls}번` : ""} · ${span(doc.ended - doc.started)} 걸림`),
     h("p", { class: /^오류/.test(doc.stop_reason) ? "error" : "muted small" }, (doc.partial ? "탐색하는 중인 지도입니다. " : "끝난 이유: ") + doc.stop_reason),
     left.length > 0 && h("p", { class: "muted small" }, "누르지 않은 것: " + left.join(" · ")),
     doc.permissions.length > 0 && h("p", { class: "muted small" }, "거절한 권한 요청: " + doc.permissions.join(", ")),
@@ -2010,7 +2028,7 @@ $("map-go").onclick = async () => {
   const app = $("map-app").value;
   if (!app) { toast("탐색할 앱을 고르세요", true); $("map-app").focus(); return; }
   const warning = (M.data && M.data.warning) || "탐색은 앱의 버튼을 실제로 누릅니다.";
-  if (!await confirmDialog(`${app}을(를) 탐색할까요?`, warning, "버튼을 눌러 보며 탐색")) return;
+  if (!await confirmDialog(`‘${appName(app)}’ 앱의 버튼을 실제로 눌러 보며 탐색할까요?`, warning, "탐색 시작")) return;
   try { await api("POST", "explore", { app, confirmed: true }); M.app = app; await refreshState(); await refreshMap(true); }
   catch (e) { fail(e); }
 };
