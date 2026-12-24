@@ -235,3 +235,48 @@ def test_S17_끝내기_스텝이_끝내_성공하지_못하면_종료_코드로_
     assert r.returncode == 130
     assert "■ 중단: 2번 스텝" in r.stdout
     assert label_of(backend, fresh_app, "count-label") == "횟수: 5"
+
+
+def test_S18_예약한_시각에_스케줄러가_루프를_시작한다(cli, backend, fresh_app, shoot):
+    import datetime
+    import subprocess
+    import sys
+
+    cli.flow("add", ADD_ONCE, app=None)
+    when = datetime.datetime.now().replace(second=0, microsecond=0) + datetime.timedelta(minutes=1)
+    if (when - datetime.datetime.now()).total_seconds() < 15:
+        when += datetime.timedelta(minutes=1)
+    r = cli("loop", "add", "예약 루프", "--flow", "add", "--times", "2", "--at", when.strftime("%Y-%m-%d %H:%M"))
+    assert r.returncode == 0, r.stderr
+    assert "예약:" in r.stdout and "simap scheduler" in r.stdout
+    assert "예약" in cli("ls").stdout.splitlines()[0]
+
+    scheduler = subprocess.Popen(
+        [sys.executable, "-u", "-m", "simap", "--dir", str(cli.dir), "scheduler", "--interval", "1"],
+        stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True,
+    )
+    try:
+        time.sleep(3)
+        assert label_of(backend, fresh_app, "count-label") == "횟수: 0", "예약 시각 전에는 돌지 않는다"
+        deadline = time.monotonic() + 150
+        state = None
+        while time.monotonic() < deadline:
+            try:
+                state = cli.latest_run("예약 루프")
+                if state["status"] == "done":
+                    break
+            except (AssertionError, FileNotFoundError):
+                pass
+            time.sleep(1)
+        assert state and state["status"] == "done", "예약 시각에 시작해 끝까지 돌아야 한다"
+        assert abs(state["started"] - when.timestamp()) < 20, "예약 시각에 맞춰 시작한다"
+        assert label_of(backend, fresh_app, "count-label") == "횟수: 2"
+        time.sleep(3)
+        assert label_of(backend, fresh_app, "count-label") == "횟수: 2", "한 번 예약은 다시 돌지 않는다"
+    finally:
+        scheduler.terminate()
+        out = scheduler.communicate(timeout=10)[0]
+    assert "예약 루프: " in out and "예약대로 시작했습니다" in out
+    show = cli("loop", "show", "예약 루프").stdout
+    assert "예약대로 시작했습니다" in show
+    shoot("s18-scheduled-run")

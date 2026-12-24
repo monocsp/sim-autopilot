@@ -610,6 +610,7 @@ def test_루프를_PUT_create로_만들면_state에_rule_문구와_함께_나타
     assert loop == {
         "name": "반복", "flow": "f", "device": None, "times": 3, "until": None, "max_minutes": None,
         "pause": 1.0, "on_fail": "stop", "rule": "3회 · 회차 사이 1초 쉬기 · 실패하면 멈춤", "run": None,
+        "schedule": None, "schedule_text": "", "next_run": None, "schedule_note": None,
     }
     assert ws.loops_file.is_file()
 

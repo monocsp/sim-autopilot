@@ -444,5 +444,65 @@ def test_U17_키보드만으로_요소를_고르고_주소로_화면을_기억�
     page.wait_for_selector("#view-loops:not([hidden]) .card", timeout=10000)
 
 
-def test_U18_진행_중에_자바스크립트_오류가_없었다(page):
+def test_U18_스텝이_성공하면_루프를_끝내도록_정한다(page, workdir):
+    page.click("#nav-build")
+    page.wait_for_selector("#view-build:not([hidden])")
+    if page.locator("#confirm-dialog[open]").count():
+        page.click("#confirm-ok")
+    page.select_option("#flow-pick", "한 번 더하기")
+    if page.locator("#confirm-dialog[open]").count():
+        page.click("#confirm-ok")
+    page.locator("#steps .text", has_text="#add-button").wait_for()
+    page.locator("#steps .text").first.click()
+    editor = page.locator("#steps .editor")
+    editor.locator("select").nth(0).select_option("skip")
+    editor.locator("select").nth(1).select_option("done")
+    shot(page, "u18-step-outcome")
+    editor.get_by_role("button", name="적용").click()
+    page.locator("#steps .text", has_text="성공하면 루프 완료").wait_for()
+    assert steps(page)[0] == "탭 #add-button (안 되면 건너뜀, 성공하면 루프 완료)"
+    page.fill("#flow-name", "더하고 끝내기")
+    page.click("#save-flow")
+    page.locator("#flow-result.ok", has_text="저장했습니다").wait_for()
+    saved = (workdir / "flows" / "더하고 끝내기.yaml").read_text(encoding="utf-8")
+    assert "optional: true" in saved and "on_success: done" in saved
+    page.click("#run-flow")
+    page.locator("#flow-result.ok", has_text="1번 스텝이 성공해 여기서 끝났습니다").wait_for(timeout=40000)
+
+
+def test_U19_루프를_예약하면_그_시각에_화면을_띄운_서버가_시작한다(page, backend, udid):
+    import datetime
+
+    page.click("#nav-loops")
+    card = page.locator(".card", has_text="나중에 돌릴 루프")
+    card.get_by_role("button", name="수정").click()
+    page.wait_for_selector("#loop-dialog[open]")
+    page.fill("#lf-times", "2")
+    page.select_option("#lf-sched", "at")
+    assert page.locator("#lf-sched-note").is_visible(), "예약이 언제 실행되지 않는지 알려 준다"
+    assert page.locator("#lf-save").inner_text() == "예약 저장"
+    page.fill("#lf-sched-at", "2020-01-01T09:00")
+    page.click("#lf-save")
+    assert "이미 지났습니다" in page.locator("#lf-error").inner_text()
+    when = datetime.datetime.now().replace(second=0, microsecond=0) + datetime.timedelta(minutes=1)
+    if (when - datetime.datetime.now()).total_seconds() < 15:
+        when += datetime.timedelta(minutes=1)
+    page.fill("#lf-sched-at", when.strftime("%Y-%m-%dT%H:%M"))
+    assert "자동으로 시작합니다" in page.locator("#lf-summary").inner_text()
+    shot(page, "u19-schedule-form")
+    page.click("#lf-save")
+    page.wait_for_selector("#loop-dialog", state="hidden")
+    booked = card.locator(".booked")
+    booked.wait_for(timeout=10000)
+    assert f"다음 실행 오늘 {when.strftime('%H:%M')}" in booked.inner_text() or "내일" in booked.inner_text()
+    assert "꺼져 있어" not in booked.inner_text()
+    assert card.locator(".pill", has_text="실행한 적 없음").count() == 1, "예약 시각 전에는 돌지 않는다"
+    shot(page, "u19-scheduled-card")
+    card.locator(".pill.done").wait_for(timeout=150000)
+    text = card.inner_text()
+    assert "2/2회 실행" in text and "예약대로 시작했습니다" in text and "더 실행할 예약이 없습니다" in text
+    shot(page, "u19-scheduled-done")
+
+
+def test_U20_진행_중에_자바스크립트_오류가_없었다(page):
     assert page.errors == []

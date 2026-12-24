@@ -27,7 +27,7 @@ from typing import Callable
 
 import yaml
 
-from . import flow as flowmod
+from . import flow as flowmod, schedule
 from .errors import Cancelled, Finished, SimapError, StepFailed
 from .flow import Flow
 from .runner import Runner
@@ -56,6 +56,7 @@ class Loop:
     max_minutes: float | None = None
     pause: float = 0.0
     on_fail: str = "stop"
+    schedule: dict | None = None
 
     def to_doc(self) -> dict:
         doc: dict = {"flow": self.flow}
@@ -71,13 +72,15 @@ class Loop:
             doc["pause"] = self.pause
         if self.on_fail != "stop":
             doc["on_fail"] = self.on_fail
+        if self.schedule:
+            doc["schedule"] = dict(self.schedule)
         return doc
 
     def to_dict(self) -> dict:
         return {
             "name": self.name, "flow": self.flow, "device": self.device, "times": self.times,
             "until": self.until, "max_minutes": self.max_minutes, "pause": self.pause,
-            "on_fail": self.on_fail, "rule": self.rule_text(),
+            "on_fail": self.on_fail, "rule": self.rule_text(), "schedule": self.schedule,
         }
 
     def rule_text(self) -> str:
@@ -102,7 +105,9 @@ def loop_from_doc(name: str, doc) -> Loop:
     name = flowmod.check_name(name, "루프 이름")
     if not isinstance(doc, dict):
         raise SimapError(f"루프 '{name}'의 설정을 읽을 수 없습니다")
-    unknown = set(doc) - {"name", "flow", "device", "times", "until", "max_minutes", "pause", "on_fail", "rule"}
+    unknown = set(doc) - {
+        "name", "flow", "device", "times", "until", "max_minutes", "pause", "on_fail", "rule", "schedule",
+    }
     if unknown:
         raise SimapError(f"루프에 쓸 수 없는 항목: {', '.join(sorted(unknown))}")
     if not doc.get("flow") or not isinstance(doc["flow"], str):
@@ -134,6 +139,7 @@ def loop_from_doc(name: str, doc) -> Loop:
     return Loop(
         name=name, flow=doc["flow"], device=device, times=times, until=until,
         max_minutes=max_minutes, pause=float(pause), on_fail=on_fail,
+        schedule=schedule.parse(doc.get("schedule")),
     )
 
 
