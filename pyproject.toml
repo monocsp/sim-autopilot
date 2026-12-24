@@ -1,0 +1,24 @@
+[project]
+name = "simap"
+version = "0.1.0"
+description = "iOS 시뮬레이터에서 탭·스와이프를 스크립트로 반복 실행하는 도구"
+readme = "README.md"
+requires-python = ">=3.11"
+dependencies = ["pyyaml>=6"]
+
+[project.scripts]
+simap = "simap.cli:main"
+
+[dependency-groups]
+dev = ["pytest>=8", "playwright>=1.49"]
+
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/simap"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+markers = ["sim: 실제 시뮬레이터가 필요한 테스트"]
