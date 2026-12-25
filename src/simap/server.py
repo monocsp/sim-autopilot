@@ -13,7 +13,7 @@ from importlib import resources
 from pathlib import Path
 from urllib.parse import parse_qs, unquote, urlparse
 
-from . import explore, flow as flowmod, loops as loopmod, schedule, selectors as sel
+from . import auto_cli, explore, flow as flowmod, loops as loopmod, schedule, selectors as sel
 from .errors import SimapError
 from .loops import ACTIVE, Loop, Workspace
 from .runner import Runner
@@ -28,6 +28,7 @@ class App:
         self.scheduler_on = False
         self._scheduler_stop = threading.Event()
         self.exploring: dict | None = None  # 진행 중이거나 방금 끝난 화면 탐색
+        self.auto_job: dict | None = None  # 진행 중이거나 방금 끝난 좌표 스크립트 실행
 
     def start_scheduler(self, interval: float = 5.0) -> None:
         """예약된 루프를 이 서버가 켜져 있는 동안 때맞춰 시작한다."""
@@ -335,6 +336,106 @@ class App:
             out["saved"] = True
         return out
 
+    # 좌표 코드 (simap auto)
+    def auto_apps(self) -> list[str]:
+        known = {m["app"] for m in explore.list_maps(self.ws)}
+        root = auto_cli.auto_root(self.ws)
+        return sorted(known | {p.name for p in root.glob("*") if p.is_dir()})
+
+    def auto_state(self, app_id: str | None) -> dict:
+        apps = self.auto_apps()
+        job = self.auto_job
+        run = {k: job[k] for k in ("app", "name", "running", "lines", "result", "error")} if job else None
+        if not app_id:
+            app_id = (job or {}).get("app") if job and job["running"] else (apps[0] if apps else None)
+        if not app_id:
+            return {"apps": apps, "app": None, "run": run}
+        info = auto_cli.status(self.ws, app_id)
+        out = auto_cli.workdir(self.ws, app_id)
+        coords = None
+        if (out / "coords.json").exists():
+            doc = json.loads((out / "coords.json").read_text(encoding="utf-8"))
+            coords = {"size": doc["size"], "stats": doc["stats"], "complete": doc["complete"], "screens": doc["screens"]}
+        scripts = []
+        for name in info["scripts"]:
+            trace = out / f"{name}.trace.json"
+            rule = json.loads(trace.read_text(encoding="utf-8")).get("loop") if trace.exists() else None
+            if rule and rule.get("until"):
+                rule["until_text"] = flowmod.condition_label(rule["until"])
+            logs = sorted((out / "runs").glob(f"{name}-*.log")) if (out / "runs").exists() else []
+            last = [x for x in logs[-1].read_text(encoding="utf-8").splitlines() if x.strip()][-1:] if logs else []
+            scripts.append({"name": name, "loop": rule, "last": last[0] if last else None, "runs": len(logs)})
+        return {"apps": apps, "app": app_id, "run": run, "coords": coords, "script_list": scripts, **info}
+
+    def auto_code(self, body: dict) -> dict:
+        """3~5단계를 한 번에. 기기를 건드리지 않는다."""
+        app_id = str(body.get("app") or "")
+        doc, _ = auto_cli.stage_locate(self.ws, app_id)
+        auto_cli.stage_coords(self.ws, app_id)
+        auto_cli.stage_pages(self.ws, app_id)
+        return {"ok": True, "stats": doc["stats"]}
+
+    def auto_file(self, app_id: str, fname: str) -> tuple[bytes, str]:
+        if "/" in fname or fname.startswith(".") or not fname.endswith((".py", ".log")):
+            raise SimapError("볼 수 없는 파일입니다")
+        out = auto_cli.workdir(self.ws, app_id)
+        path = out / "runs" / fname if fname.endswith(".log") else out / fname
+        if not path.exists():
+            raise SimapError("파일이 없습니다")
+        return (path.read_bytes(), "text/plain; charset=utf-8")
+
+    def auto_script(self, body: dict) -> dict:
+        """플로우를 한 번 돌려 좌표를 재고 스크립트를 만든다."""
+        flow = self.ws.load_flow(str(body.get("flow") or ""))
+        doc: dict = {"flow": flow.name}
+        for key, low, high in (("times", 1, 100000), ("max_minutes", 0.1, 1440), ("pause", 0, 3600)):
+            value = body.get(key)
+            if value in (None, ""):
+                continue
+            if isinstance(value, bool) or not isinstance(value, (int, float)) or not low <= value <= high:
+                raise SimapError(f"{key}는 {low}~{high} 사이의 숫자여야 합니다")
+            doc[key] = int(value) if key == "times" else value
+        if body.get("until"):
+            doc["until"] = body["until"]
+        if body.get("keep_going"):
+            doc["on_fail"] = "continue"
+        if "times" not in doc and "max_minutes" not in doc and "until" not in doc:
+            raise SimapError("끝나는 조건이 없습니다. 횟수, 시간, 화면 조건 가운데 하나는 정하세요")
+        loop = loopmod.loop_from_doc("스크립트", doc)
+        return auto_cli.make_script(self.ws, self.backend, flow, loop, name=str(body.get("name") or "") or None,
+                                    device_spec=self.device()["udid"])
+
+    def auto_run(self, body: dict) -> dict:
+        if self.auto_job and self.auto_job["running"]:
+            raise SimapError(f"이미 {self.auto_job['name']} 스크립트가 돌고 있습니다")
+        app_id = str(body.get("app") or "")
+        script = auto_cli.find_script(self.ws, str(body.get("name") or ""), app_id)
+        udid = self.device()["udid"]
+        holder = self.busy_with(udid)
+        if holder:
+            raise SimapError(f"기기가 다른 실행에 쓰이고 있습니다: {holder}")
+        job = {"app": app_id, "name": script.stem, "running": True, "lines": [], "result": None, "error": None, "stop": {}}
+
+        def work():
+            try:
+                job["result"] = auto_cli.stage_run(self.ws, script, ["--udid", udid], on_line=job["lines"].append,
+                                                   stop=job["stop"], lock_udid=udid)
+            except Exception as e:  # 스레드가 조용히 죽지 않고 화면에 이유가 보이도록
+                job["error"] = str(e) or type(e).__name__
+            finally:
+                job["running"] = False
+
+        self.auto_job = job
+        threading.Thread(target=work, daemon=True, name="simap-auto-run").start()
+        return {"ok": True}
+
+    def auto_stop(self) -> dict:
+        job = self.auto_job
+        if not (job and job["running"] and job["stop"].get("proc")):
+            raise SimapError("돌고 있는 스크립트가 없습니다")
+        job["stop"]["proc"].send_signal(2)
+        return {"ok": True}
+
     def stop_run(self, run_id: str, body: dict) -> dict:
         loopmod.request_stop(self.ws, run_id, body.get("mode", "after"))
         return self.ws.read_run(run_id)
@@ -436,6 +537,19 @@ def make_handler(app: App, port: int):
                 return app.start_explore(self._body())
             if (method, *p) == ("POST", "explore", "stop"):
                 return app.stop_explore()
+            if p[:1] == ["auto"]:
+                if method == "GET" and len(p) == 1:
+                    return app.auto_state(query.get("app", [None])[0])
+                if method == "GET" and len(p) == 4 and p[1] == "file":
+                    return app.auto_file(p[2], p[3])
+                if method == "POST" and p[1:] == ["code"]:
+                    return app.auto_code(self._body())
+                if method == "POST" and p[1:] == ["script"]:
+                    return app.auto_script(self._body())
+                if method == "POST" and p[1:] == ["run"]:
+                    return app.auto_run(self._body())
+                if method == "POST" and p[1:] == ["run", "stop"]:
+                    return app.auto_stop()
             if p[:1] == ["flows"] and len(p) >= 2:
                 name = p[1]
                 if method == "GET" and len(p) == 2:
