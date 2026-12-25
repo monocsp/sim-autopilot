@@ -220,6 +220,28 @@ ul.picks li.off { font-size: 13px; color: var(--muted); padding: 2px 4px; }
 .dg-label.on { fill: var(--accent); font-weight: 700; }
 .legend { display: flex; gap: 4px 16px; flex-wrap: wrap; font-size: 12px; color: var(--muted); margin-top: 8px; }
 
+.stages { display: flex; gap: 6px; flex-wrap: wrap; list-style: none; padding: 0; margin: 0 0 16px; counter-reset: st; }
+.stages li { counter-increment: st; border: 1px solid var(--line); border-radius: 16px; padding: 3px 12px; font-size: 13px; color: var(--muted); }
+.stages li::before { content: counter(st) ". "; }
+.stages li.done { color: var(--ok); border-color: var(--ok); background: var(--ok-soft); }
+.stages li.stale { color: var(--warn); border-color: var(--warn); background: var(--warn-soft); }
+.auto-coords { display: grid; grid-template-columns: minmax(200px, 260px) 1fr; gap: 16px; margin-top: 14px; align-items: start; }
+@media (max-width: 760px) { .auto-coords { grid-template-columns: 1fr; } }
+#auto-spots { position: absolute; inset: 0; }
+#auto-spots .spot { border-width: 1px; }
+#auto-spots .spot.danger { border-color: var(--bad); background: rgba(179, 38, 30, .18); }
+.auto-table-wrap { max-height: 520px; overflow: auto; margin-top: 10px; border: 1px solid var(--line); border-radius: 6px; }
+.auto-table { width: 100%; border-collapse: collapse; font-size: 13px; }
+.auto-table th, .auto-table td { text-align: left; padding: 5px 10px; border-bottom: 1px solid var(--line); vertical-align: top; }
+.auto-table th { position: sticky; top: 0; background: var(--panel); font-weight: 600; }
+.auto-table tr.hover td { background: var(--accent-soft); }
+.auto-table td.xy { font-family: ui-monospace, Menlo, monospace; white-space: nowrap; }
+.auto-form { display: flex; gap: 12px; align-items: end; flex-wrap: wrap; }
+.auto-form label { display: block; margin-bottom: 4px; font-size: 13px; }
+.auto-form input[type=number] { width: 110px; }
+#auto-file { width: min(920px, 94vw); border: 1px solid var(--line); border-radius: var(--radius); background: var(--panel); color: var(--text); padding: 16px; }
+pre.code { margin: 10px 0 0; max-height: 68vh; overflow: auto; background: var(--bg); border: 1px solid var(--line); border-radius: 6px;
+  padding: 10px 12px; font: 12.5px/1.5 ui-monospace, Menlo, monospace; white-space: pre; }
 .loops-head { display: flex; align-items: center; justify-content: space-between; margin-bottom: 16px; gap: 12px; flex-wrap: wrap; }
 .loops-head h2 { font-size: 17px; }
 #confirm-body { white-space: pre-line; }
@@ -281,6 +303,7 @@ details .body { display: grid; gap: 12px; margin-top: 10px; }
     <button id="nav-build" aria-current="page" title="누르고 입력하는 순서를 만들어 저장합니다">플로우 만들기</button>
     <button id="nav-loops" title="만든 플로우를 몇 번, 언제 반복할지 정해 돌립니다">루프</button>
     <button id="nav-map" title="앱을 자동으로 눌러 보며 화면 목록을 그립니다">화면 지도</button>
+    <button id="nav-auto" title="버튼의 좌표를 파이썬 코드로 만들고, 플로우를 되풀이 스크립트로 바꿉니다">좌표 코드</button>
   </nav>
   <button id="words-open" class="quiet small" aria-expanded="false" aria-controls="words">용어 풀이</button>
   <span class="grow"></span>
@@ -293,6 +316,7 @@ details .body { display: grid; gap: 12px; margin-top: 10px; }
     <div><dt>플로우</dt><dd>스텝을 순서대로 엮은 한 벌. 이름을 붙여 저장합니다</dd></div>
     <div><dt>루프</dt><dd>플로우를 몇 번, 언제까지, 언제 반복할지 정한 것</dd></div>
     <div><dt>화면 지도</dt><dd>앱의 버튼을 자동으로 눌러 보며 찾은 화면과 이동 경로</dd></div>
+    <div><dt>좌표 코드</dt><dd>지도에서 뽑은 버튼의 자리 (x, y)를 파이썬 파일로 적은 것. 스크립트는 그 좌표로 혼자 돕니다</dd></div>
   </dl>
   <button id="words-close" class="quiet small">알겠습니다</button>
 </div>
@@ -455,6 +479,66 @@ details .body { display: grid; gap: 12px; margin-top: 10px; }
         </div>
       </div>
     </div>
+  </section>
+  <section id="view-auto" hidden>
+    <div class="loops-head"><h2>좌표 코드</h2></div>
+    <p class="muted">화면 지도에서 버튼의 좌표를 뽑아 파이썬 코드로 만들고, 저장한 플로우를 끝나는 조건까지 되풀이하는 스크립트로 바꿉니다. 만든 파일은 simap 없이도 돕니다.</p>
+    <div class="map-start">
+      <div>
+        <label for="auto-app">앱</label>
+        <select id="auto-app" name="auto-app" autocomplete="off"></select>
+      </div>
+    </div>
+    <p id="auto-empty" class="empty-steps" hidden>화면 지도가 아직 없습니다. <button class="outline small" id="auto-to-map">화면 지도 만들러 가기</button></p>
+    <ol id="auto-stages" class="stages" aria-label="단계"></ol>
+    <div class="panel" id="auto-code-panel" hidden>
+      <h2>버튼 좌표</h2>
+      <div class="row">
+        <button class="primary" id="auto-code">좌표 코드 만들기</button>
+        <span id="auto-code-note" class="muted small"></span>
+      </div>
+      <div id="auto-coords" class="auto-coords" hidden>
+        <div>
+          <div class="phone" id="auto-phone"><img id="auto-shot" alt=""><div id="auto-spots"></div></div>
+          <div class="row shot-tabs" id="auto-shot-tabs"></div>
+        </div>
+        <div>
+          <div class="row">
+            <label for="auto-screen" style="margin:0">화면</label>
+            <select id="auto-screen" name="auto-screen" autocomplete="off"></select>
+            <span class="grow"></span>
+            <button class="quiet small" id="auto-view-coords">coords.py 보기</button>
+            <button class="quiet small" id="auto-view-pages">pages.py 보기</button>
+          </div>
+          <div class="auto-table-wrap"><table class="auto-table" id="auto-table"></table></div>
+        </div>
+      </div>
+    </div>
+    <div class="panel" id="auto-script-panel" hidden style="margin-top:16px">
+      <h2>되풀이 스크립트</h2>
+      <p class="muted small" style="margin-bottom:10px">저장한 플로우를 실제로 한 번 돌려 누른 좌표를 재고, 끝나는 조건과 함께 파이썬 파일로 적습니다.</p>
+      <div class="auto-form">
+        <div><label for="auto-flow">플로우</label><select id="auto-flow" name="auto-flow" autocomplete="off"></select></div>
+        <div><label for="auto-times">횟수 한도</label><input id="auto-times" name="auto-times" type="number" min="1" placeholder="예: 50" autocomplete="off"></div>
+        <div><label for="auto-minutes">시간 한도(분)</label><input id="auto-minutes" name="auto-minutes" type="number" min="0.1" step="0.1" placeholder="없음" autocomplete="off"></div>
+        <div><label for="auto-until-kind">화면 조건</label>
+          <div class="inline">
+            <select id="auto-until-kind" name="auto-until-kind" autocomplete="off">
+              <option value="">없음</option><option value="visible">이것이 보이면 끝</option><option value="gone">이것이 사라지면 끝</option>
+            </select>
+            <input id="auto-until" name="auto-until" placeholder="글자나 id=값 (예: 목표 달성)" autocomplete="off" hidden>
+          </div>
+        </div>
+        <div><button class="primary" id="auto-make">스크립트 만들기</button></div>
+      </div>
+      <p id="auto-make-error" class="error small" role="alert" hidden></p>
+      <div class="cards" id="auto-scripts" style="margin-top:14px"></div>
+    </div>
+    <dialog id="auto-file" aria-labelledby="auto-file-title">
+      <div class="row"><h2 id="auto-file-title" style="font-size:15px"></h2><span class="grow"></span><button id="auto-file-copy" class="small">복사</button><button id="auto-file-close" class="small">닫기</button></div>
+      <p id="auto-file-path" class="muted small"></p>
+      <pre id="auto-file-text" class="code" tabindex="0"></pre>
+    </dialog>
   </section>
 </main>
 
@@ -693,17 +777,20 @@ function show(view, fromHash) {
   $("view-build").hidden = view !== "build";
   $("view-loops").hidden = view !== "loops";
   $("view-map").hidden = view !== "map";
-  for (const [id, v] of [["nav-build", "build"], ["nav-loops", "loops"], ["nav-map", "map"]]) {
+  $("view-auto").hidden = view !== "auto";
+  for (const [id, v] of [["nav-build", "build"], ["nav-loops", "loops"], ["nav-map", "map"], ["nav-auto", "auto"]]) {
     if (v === view) $(id).setAttribute("aria-current", "page"); else $(id).removeAttribute("aria-current");
   }
   if (!fromHash && location.hash !== "#" + view) history.replaceState(null, "", "#" + view);
   if (S.state) renderHeader();
-  if (view === "loops") renderLoops(true); else if (view === "map") openMap(); else refreshScreen();
+  if (view === "loops") renderLoops(true); else if (view === "map") openMap(); else if (view === "auto") refreshAuto(true);
+  else refreshScreen();
 }
 $("nav-build").onclick = () => show("build");
 $("nav-loops").onclick = () => show("loops");
 $("nav-map").onclick = () => show("map");
-const viewOfHash = () => ({ "#loops": "loops", "#map": "map" })[location.hash] || "build";
+$("nav-auto").onclick = () => show("auto");
+const viewOfHash = () => ({ "#loops": "loops", "#map": "map", "#auto": "auto" })[location.hash] || "build";
 window.addEventListener("hashchange", () => show(viewOfHash(), true));
 
 // 화면과 요소
@@ -2177,6 +2264,154 @@ $("map-go").onclick = async () => {
 };
 $("map-stop").onclick = async () => { try { await api("POST", "explore/stop"); await refreshMap(true); } catch (e) { fail(e); } };
 
+// 좌표 코드 -------------------------------------------------------------------
+const A = { data: null, app: "", screen: "", shot: "", key: "", openLog: "", hover: "" };
+const AUTO_STAGE = ["앱 켜기", "화면 찍기", "좌표 찾기", "좌표 코드", "화면별 코드", "순서 짜기", "스크립트", "되풀이 실행"];
+async function refreshAuto(force) {
+  if (!S.state) await refreshState();
+  let data;
+  try { data = await api("GET", "auto" + (A.app ? "?app=" + enc(A.app) : "")); } catch (e) { return; }
+  A.data = data; A.app = data.app || "";
+  const key = JSON.stringify([data.apps, data.app, data.stages, data.coords && data.coords.stats, data.script_list, data.run, S.state && S.state.flows]);
+  if (!force && key === A.key) return;
+  A.key = key;
+  renderAuto();
+}
+function renderAuto() {
+  const d = A.data, pick = $("auto-app");
+  pick.replaceChildren(...(d.apps.length ? [] : [h("option", { value: "" }, "지도가 있는 앱 없음")]),
+    ...d.apps.map((a) => h("option", { value: a }, a)));
+  pick.value = d.app || "";
+  $("auto-empty").hidden = !!d.app;
+  $("auto-code-panel").hidden = $("auto-script-panel").hidden = !d.app;
+  $("auto-stages").hidden = !d.app;
+  if (!d.app) return;
+  $("auto-stages").replaceChildren(...d.stages.map((s, i) =>
+    h("li", { class: s.stale ? "stale" : s.done ? "done" : "", title: s.done && !s.stale ? "" : s.how },
+      AUTO_STAGE[i] + (s.stale ? " (지도가 바뀜)" : ""))));
+  const hasMap = d.stages[1].done, c = d.coords, stale = d.stages.slice(2, 5).some((s) => s.stale);
+  $("auto-code").disabled = !hasMap;
+  $("auto-code").textContent = c ? "좌표 코드 다시 만들기" : "좌표 코드 만들기";
+  $("auto-code").className = c && !stale ? "" : "primary";
+  $("auto-code-note").textContent = !hasMap ? "먼저 ‘화면 지도’에서 이 앱을 탐색하세요"
+    : !c ? "지도에서 버튼의 자리를 읽습니다. 기기는 건드리지 않습니다"
+    : `화면 ${c.stats.screens}개 · 좌표 ${c.stats.points}개` + (c.stats.scrolled ? ` · 내려야 보이는 것 ${c.stats.scrolled}개` : "")
+      + (c.stats.danger ? ` · 위험해서 누르지 않은 것 ${c.stats.danger}개` : "") + (stale ? " · 지도가 새로 만들어졌습니다. 다시 만드세요" : "")
+      + (c.complete ? "" : " · 지도가 도중에 끝나 빠진 화면이 있을 수 있습니다");
+  $("auto-coords").hidden = !c;
+  if (c) {
+    const sp = $("auto-screen");
+    if (!c.screens.some((s) => s.id === A.screen)) { A.screen = c.screens[0].id; A.shot = ""; }
+    sp.replaceChildren(...c.screens.map((s) => h("option", { value: s.id }, `${s.id} ${s.title} (${s.points.length})`)));
+    sp.value = A.screen;
+    renderAutoScreen();
+  }
+  // 스크립트
+  const flows = (S.state ? S.state.flows : []).filter((f) => f.app === d.app && !f.error);
+  const fp = $("auto-flow"), old = fp.value;
+  fp.replaceChildren(...(flows.length ? [] : [h("option", { value: "" }, "이 앱의 플로우 없음")]),
+    ...flows.map((f) => h("option", { value: f.name }, `${f.name} (스텝 ${f.steps}개)`)));
+  if (flows.some((f) => f.name === old)) fp.value = old;
+  $("auto-make").disabled = !flows.length;
+  const run = d.run && d.run.app === d.app ? d.run : null;
+  $("auto-scripts").replaceChildren(...(d.script_list.length ? [] : [h("p", { class: "muted small" },
+    flows.length ? "아직 만든 스크립트가 없습니다." : "‘플로우 만들기’나 ‘화면 지도’에서 이 앱의 플로우를 먼저 저장하세요.")]),
+    ...d.script_list.map((sc) => {
+      const mine = run && run.name === sc.name, running = mine && run.running;
+      const rule = sc.loop ? [sc.loop.until_text, sc.loop.times ? `최대 ${sc.loop.times}회` : "", sc.loop.minutes ? `최대 ${sc.loop.minutes}분` : ""].filter(Boolean).join(" · ") : "";
+      const result = mine && !running ? (run.error || (run.result && run.result.last) || "") : sc.last;
+      const lines = mine ? run.lines : [];
+      return h("div", { class: "card panel", id: "auto-script-" + sc.name },
+        h("div", { class: "top" }, h("h3", {}, sc.name + ".py"), h("span", { class: "muted small" }, rule),
+          running ? h("span", { class: "pill running" }, "도는 중") : null),
+        result ? h("p", { class: "small", style: "margin-top:6px" }, (running ? "" : "지난 결과: ") + result) : null,
+        h("div", { class: "row buttons" },
+          running ? h("button", { class: "danger", onclick: () => api("POST", "auto/run/stop").then(() => refreshAuto(true)).catch(fail) }, "멈추기")
+            : h("button", { class: "primary", disabled: !!(run && run.running), onclick: (e) => busy(e.target, "시작하는 중…", async () => {
+              try { await api("POST", "auto/run", { app: d.app, name: sc.name }); A.openLog = sc.name; await refreshAuto(true); } catch (err) { fail(err); } }) }, "돌리기"),
+          h("button", { onclick: () => openAutoFile(sc.name + ".py") }, "코드 보기"),
+          mine && lines.length ? h("button", { class: "quiet", onclick: () => { A.openLog = A.openLog === sc.name ? "" : sc.name; A.key = ""; renderAuto(); } },
+            A.openLog === sc.name ? "기록 접기" : "기록 보기") : null),
+        mine && A.openLog === sc.name && lines.length ? h("pre", { class: "log", tabindex: "0" }, lines.slice(-200).join("\n")) : null);
+    }));
+  const log = $("auto-scripts").querySelector(".log");
+  if (log && run && run.running) log.scrollTop = log.scrollHeight;
+}
+function autoPointNote(p, names) {
+  const out = [];
+  if (p.kind === "go") out.push("→ " + (names[p.to] || p.to) + (p.assumed ? " (추정)" : ""));
+  else if (p.kind === "alike") out.push(`‘${p.like}’과 비슷한 것`);
+  else if (p.reason) out.push(p.reason);
+  else if (p.kind === "stay") out.push("화면이 그대로");
+  if (p.swipes) out.push(`${p.swipes}번 내린 자리`);
+  return out.join(" · ");
+}
+function renderAutoScreen() {
+  const c = A.data.coords, sc = c.screens.find((s) => s.id === A.screen);
+  const names = Object.fromEntries(c.screens.map((s) => [s.id, s.title]));
+  const shots = [...new Set([sc.shot, ...sc.points.map((p) => p.shot)].filter(Boolean))];
+  if (!shots.includes(A.shot)) A.shot = shots[0] || "";
+  $("auto-shot").src = A.shot ? `/api/maps/${enc(A.data.app)}/${enc(A.shot)}` : "";
+  $("auto-shot").alt = `${sc.title} 화면`;
+  $("auto-shot-tabs").replaceChildren(...(shots.length > 1 ? shots.map((name, i) =>
+    h("button", { class: "small" + (name === A.shot ? " outline" : ""), onclick: () => { A.shot = name; renderAutoScreen(); } }, i ? `${i}번 내림` : "맨 위")) : []));
+  const here = (p) => (p.shot || sc.shot) === A.shot;
+  const [w, hh] = c.size;
+  const hover = (name) => {
+    A.hover = name;
+    document.querySelectorAll("#auto-spots .spot, #auto-table tr").forEach((n) => n.classList.toggle("hover", !!name && n.dataset.name === name));
+  };
+  $("auto-spots").replaceChildren(...sc.points.filter(here).map((p) =>
+    h("button", { class: "spot" + (p.danger ? " danger" : ""), "data-name": p.name, title: `${p.name} (${p.x}, ${p.y})`, "aria-label": `${p.name} ${p.x}, ${p.y}`,
+      style: `left:${p.frame[0] / w * 100}%; top:${p.frame[1] / hh * 100}%; width:${p.frame[2] / w * 100}%; height:${p.frame[3] / hh * 100}%`,
+      onmouseenter: () => hover(p.name), onmouseleave: () => hover(""),
+      onclick: () => { const row = document.querySelector(`#auto-table tr[data-name="${CSS.escape(p.name)}"]`); if (row) row.scrollIntoView({ block: "nearest" }); hover(p.name); } })));
+  $("auto-table").replaceChildren(
+    h("thead", {}, h("tr", {}, h("th", {}, "이름"), h("th", {}, "좌표 (x, y)"), h("th", {}, "누르면"))),
+    h("tbody", {}, sc.points.map((p) => h("tr", { "data-name": p.name, onmouseenter: () => { if (!here(p)) { A.shot = p.shot || sc.shot; renderAutoScreen(); } hover(p.name); }, onmouseleave: () => hover("") },
+      h("td", {}, p.name, p.label && p.label !== p.name ? h("span", { class: "muted" }, ` “${p.label}”`) : null),
+      h("td", { class: "xy" }, `(${p.x}, ${p.y})`), h("td", { class: p.danger ? "error" : "muted" }, autoPointNote(p, names))))));
+}
+async function openAutoFile(name) {
+  try {
+    const res = await fetch(`/api/auto/file/${enc(A.data.app)}/${enc(name)}`);
+    if (!res.ok) throw new Error((await res.json()).error || "파일을 열 수 없습니다");
+    $("auto-file-title").textContent = name;
+    $("auto-file-path").textContent = `${A.data.dir}/${name}`;
+    $("auto-file-text").textContent = await res.text();
+    $("auto-file").showModal();
+  } catch (e) { fail(e); }
+}
+$("auto-file-close").onclick = () => $("auto-file").close();
+$("auto-file-copy").onclick = async () => {
+  try { await navigator.clipboard.writeText($("auto-file-text").textContent); toast("복사했습니다"); } catch (e) { toast("복사하지 못했습니다. 직접 골라 복사하세요", true); }
+};
+$("auto-view-coords").onclick = () => openAutoFile("coords.py");
+$("auto-view-pages").onclick = () => openAutoFile("pages.py");
+$("auto-app").onchange = (e) => { A.app = e.target.value; A.screen = ""; refreshAuto(true); };
+$("auto-screen").onchange = (e) => { A.screen = e.target.value; A.shot = ""; renderAutoScreen(); };
+$("auto-to-map").onclick = () => show("map");
+$("auto-until-kind").onchange = (e) => { $("auto-until").hidden = !e.target.value; if (e.target.value) $("auto-until").focus(); };
+$("auto-code").onclick = (e) => busy(e.target, "좌표를 찾는 중…", async () => {
+  try { await api("POST", "auto/code", { app: A.app }); toast("좌표 코드를 만들었습니다"); await refreshAuto(true); } catch (err) { fail(err); }
+});
+$("auto-make").onclick = (e) => busy(e.target, "한 번 돌려 좌표를 재는 중…", async () => {
+  const err = $("auto-make-error"); err.hidden = true;
+  const num = (id) => $(id).value === "" ? null : Number($(id).value);
+  const body = { flow: $("auto-flow").value, times: num("auto-times"), max_minutes: num("auto-minutes") };
+  const kind = $("auto-until-kind").value, what = $("auto-until").value.trim();
+  if (kind && !what) { err.textContent = "화면 조건으로 볼 글자나 id=값을 적으세요"; err.hidden = false; $("auto-until").focus(); return; }
+  if (kind) body.until = { [kind]: what.startsWith("id=") ? { id: what.slice(3).trim() } : what };
+  if (body.times === null && body.max_minutes === null && !kind) {
+    err.textContent = "끝나는 조건이 없습니다. 횟수, 시간, 화면 조건 가운데 하나는 정하세요"; err.hidden = false; $("auto-times").focus(); return;
+  }
+  try {
+    const made = await api("POST", "auto/script", body);
+    toast(`${made.name}.py를 만들었습니다 (좌표 ${made.points}개)`);
+    await refreshState(); await refreshAuto(true);
+  } catch (e2) { err.textContent = e2.message; err.hidden = false; }
+});
+
 // 시작
 window.addEventListener("beforeunload", (e) => { if (S.flow.dirty && S.flow.steps.length) e.preventDefault(); });
 (async () => {
@@ -2190,6 +2425,7 @@ window.addEventListener("beforeunload", (e) => { if (S.flow.dirty && S.flow.step
       if (S.openLogs[loop.name] && loop.run && (ACTIVE.includes(loop.run.status) || S.logMeta[loop.name] !== `${loop.run.run_id}|${loop.run.status}`)) { await loadLog(loop, loop.run); renderLoops(true); }
     }
     if (S.view === "map") refreshMap();
+    if (S.view === "auto") refreshAuto();
     if (S.view === "build" && !S.acting && !S.testRun && $("popover").hidden) refreshScreen();
   }, 1500);
 })();
