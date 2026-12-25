@@ -810,7 +810,7 @@ def _map_brief(doc: dict) -> dict:
     """지도에서 에이전트가 먼저 볼 것: 화면 목록, 누르지 않은 것, 누르면 무언가 바뀌었을 수 있는 것."""
     from . import explore
 
-    kinds = (("위험", "danger"), ("스위치", "switch"), ("입력칸", "textfield"), ("꺼져", "disabled"), ("여럿", "ambiguous"))
+    kinds = (("위험", "danger"), ("스위치", "switch"), ("입력칸", "textfield"), ("꺼져", "disabled"), ("여럿", "ambiguous"), ("같은 모양", "twin"))
     skipped, external, pending = [], [], []
     for s in doc["screens"]:
         for a in s["actions"]:
@@ -994,6 +994,21 @@ def cmd_exec(args, ws, backend):
     return 0 if state["status"] == "done" and not state["failed"] else 1
 
 
+def _add_explore_options(sp):
+    sp.add_argument("--device", metavar="기기")
+    sp.add_argument("--max-screens", type=int, default=30, metavar="개", help="기록할 화면 수 한도 (기본 30)")
+    sp.add_argument("--max-depth", type=int, default=5, metavar="단계", help="처음 화면에서 몇 번 눌러 들어갈지 (기본 5)")
+    sp.add_argument("--max-actions", type=int, default=200, metavar="번",
+                    help="누르기와 내리기를 합친 횟수 한도 (기본 200)")
+    sp.add_argument("--max-scrolls", type=int, default=8, metavar="번",
+                    help="화면 하나에서 아래로 내리는 횟수 한도 (기본 8, 0이면 내리지 않음)")
+    sp.add_argument("--max-minutes", type=float, default=10, metavar="분", help="시간 한도 (기본 10분)")
+    sp.add_argument("--skip", action="append", metavar="글자",
+                    help="이름에 이 글자가 든 버튼도 누르지 않음 (여러 번 줄 수 있음. 예: --skip 저장 --skip 공유)")
+    sp.add_argument("--yes", action="store_true", help="확인을 묻지 않고 시작")
+    sp.add_argument("-v", "--verbose", action="store_true", help="누르는 것마다 한 줄씩 표시")
+
+
 def _add_rule_options(p, *, editing: bool = False, schedulable: bool = True):
     p.add_argument("--times", type=int, metavar="N", help="N번 반복 (실패한 회차도 한 번으로 셈)")
     p.add_argument("--until-visible", metavar="요소", help="이 요소가 보이면 끝. 라벨 또는 id=값")
@@ -1081,18 +1096,11 @@ def build_parser() -> argparse.ArgumentParser:
 
     sp = add("explore", cmd_explore, "앱의 버튼을 눌러 보며 화면 지도 만들기 (버튼을 실제로 누름)")
     sp.add_argument("--app", metavar="번들ID", required=True, help="탐색할 앱")
-    sp.add_argument("--device", metavar="기기")
-    sp.add_argument("--max-screens", type=int, default=30, metavar="개", help="기록할 화면 수 한도 (기본 30)")
-    sp.add_argument("--max-depth", type=int, default=5, metavar="단계", help="처음 화면에서 몇 번 눌러 들어갈지 (기본 5)")
-    sp.add_argument("--max-actions", type=int, default=200, metavar="번",
-                    help="누르기와 내리기를 합친 횟수 한도 (기본 200)")
-    sp.add_argument("--max-scrolls", type=int, default=8, metavar="번",
-                    help="화면 하나에서 아래로 내리는 횟수 한도 (기본 8, 0이면 내리지 않음)")
-    sp.add_argument("--max-minutes", type=float, default=10, metavar="분", help="시간 한도 (기본 10분)")
-    sp.add_argument("--skip", action="append", metavar="글자",
-                    help="이름에 이 글자가 든 버튼도 누르지 않음 (여러 번 줄 수 있음. 예: --skip 저장 --skip 공유)")
-    sp.add_argument("--yes", action="store_true", help="확인을 묻지 않고 시작")
-    sp.add_argument("-v", "--verbose", action="store_true", help="누르는 것마다 한 줄씩 표시")
+    _add_explore_options(sp)
+
+    from .auto_cli import add_parser as add_auto
+
+    add_auto(add, _add_explore_options, _add_rule_options)
 
     sp = add("map", cmd_map, "화면 지도 보기, 화면까지 가는 플로우 만들기")
     msub = sp.add_subparsers(dest="action", metavar="동작", required=True)

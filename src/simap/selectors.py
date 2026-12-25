@@ -216,6 +216,9 @@ def suggest(el: Element, screen: Screen) -> dict:
     추천일 뿐이고, 실행 중에 자동으로 다음 단계로 내려가지는 않는다.
     """
     candidates: list[dict] = []
+    if el.type == "RadioButton" and el.label:
+        # 탭 막대 단추의 id는 아이콘 이름이고 앱이 뜬 뒤 조금 있다가 붙는다. 이름과 종류로 가리킨다
+        candidates.append({"label": el.label, "type": el.type})
     if el.id:
         candidates.append({"id": el.id})
     if el.label:

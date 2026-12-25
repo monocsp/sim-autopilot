@@ -32,6 +32,7 @@ from .errors import Ambiguous, Cancelled, NotFound, SimapError
 from .runner import scroll_to
 
 MAP_VERSION = 1
+TWIN_MIN = 5  # 모양이 같은 화면으로 묶으려면 누를 수 있는 것이 이만큼은 같아야 한다
 TAPPABLE = ("Button", "RadioButton", "Cell", "Link")
 SWITCH, FIELD = "스위치는 누르지 않습니다", "입력칸은 누르지 않습니다"
 NEVER_TAP = {"CheckBox": SWITCH, "Switch": SWITCH, "TextField": FIELD, "SecureTextField": FIELD,
@@ -86,6 +87,8 @@ def _norm(text: str | None) -> str:
 
 def _key(el) -> tuple[str, str] | None:
     """지문에 들어갈 (종류, 이름). 들어가지 않는 요소면 None."""
+    if el.type == "RadioButton" and el.label:
+        return (el.type, _norm(el.label))  # 탭 막대 단추의 id(아이콘 이름)는 앱이 뜨고 조금 뒤에야 붙는다
     if el.id:
         if el.type == "Group" and (len(el.id) > 40 or "?" in el.id):
             return None  # 창·웹뷰처럼 실행마다 바뀌는 긴 식별자
@@ -134,13 +137,21 @@ def left_app(screen, home: str | None = None) -> bool:
     return any(el.type == "Button" and (el.id or "").startswith("breadcrumb") for el in screen.elements)
 
 
-def active_elements(screen, base=None) -> list:
+def active_elements(screen, base=None, under=None) -> list:
     """지금 누를 수 있는 층의 요소.
 
     알림창이나 시트가 떠도 뒤에 깔린 화면의 요소가 목록에 그대로 남는다. 알림창(Sheet)이 있으면
     그 뒤에 나오는 요소만, 직전 화면(base)을 거의 그대로 포함한 채 요소가 늘었으면 늘어난 것만 본다.
+    under는 직전 화면이 시트였을 때 그 밑에 깔려 있던 요소다. 시트 안에서 다음 화면으로 넘어가도
+    밑의 화면은 그대로 남으니, 그것들이 아직 있으면 뺀 나머지만 본다.
     """
     els = list(screen.elements)
+    if under:
+        now = set(els)
+        if sum(1 for el in under if el in now) >= 0.8 * len(under):
+            rest = [el for el in els if el not in under]
+            if rest and not any(el.type == "Sheet" for el in rest):
+                return rest
     sheets = [i for i, el in enumerate(els) if el.type == "Sheet"]
     if sheets:
         box = els[sheets[-1]]
@@ -188,13 +199,15 @@ def candidates(screen, active: list, opts: Options, *, groups: dict | None = Non
     groups = {} if groups is None else groups
     seen = set() if seen is None else seen
     bar = sel.tab_bar_top(screen)
+    before = set(seen)  # 앞서 본 화면(내리기 전)에서 이미 받은 요소
     for el in active:
         name = el.label or el.id or el.type
         item = {"type": el.type, "label": name, "text": name}
         if el.type not in NEVER_TAP and el.type not in TAPPABLE:
             continue
-        raw = (el.type, el.id, el.label)
-        if raw in seen:
+        # 탭 막대 단추의 id는 뒤늦게 붙으므로 같은 단추인지 볼 때는 뺀다
+        raw = (el.type, None if el.type == "RadioButton" and el.label else el.id, el.label)
+        if raw in before:
             continue
         cx, cy = el.center
         if not (0 <= cx <= screen.w and 0 <= cy <= screen.h):
@@ -209,6 +222,8 @@ def candidates(screen, active: list, opts: Options, *, groups: dict | None = Non
                              round(el.w / screen.w, 4), round(el.h / screen.h, 4)]
         if area is not None:
             item["scroll"] = True
+        if not el.enabled:
+            item["disabled"] = True
         if el.type in NEVER_TAP:
             if NEVER_TAP[el.type] and (el.id or el.label):
                 out.append({**item, "result": "skipped", "reason": NEVER_TAP[el.type]})
@@ -228,6 +243,8 @@ def candidates(screen, active: list, opts: Options, *, groups: dict | None = Non
         group = (el.type, _norm(el.id or el.label))
         if group in groups and re.search(r"\d", el.id or el.label or ""):
             groups[group]["omitted"] = groups[group].get("omitted", 0) + 1
+            # 눌러 보지는 않지만 자리는 적어 둔다 (좌표 코드에 쓴다)
+            out.append({**item, "selector": selector, "result": "alike", "like": groups[group]["label"]})
             continue
         if el.id == "BackButton":
             item["label"] = f"뒤로 ({el.label})" if el.label and el.label != "Back" else "뒤로"
@@ -255,6 +272,10 @@ def _title(active: list, screen) -> str | None:
     for el in screen.elements:
         if el.type == "Heading" and el.label:
             return el.label
+    if len(active) == len(screen.elements):  # 제목 없는 탭 화면은 고른 탭의 이름으로 부른다
+        for el in screen.elements:
+            if el.type == "RadioButton" and el.label and el.value == "1" and el.y > screen.h * 0.75:
+                return el.label
     return None
 
 
@@ -291,15 +312,18 @@ class Node:
     scroll_done: bool = False
     scroll_limit: bool = False  # 한도 때문에 더 아래는 보지 않았다
     shots: list[str] = field(default_factory=list)  # 내린 뒤의 스크린샷
+    alike: list[dict] = field(default_factory=list)  # 번호만 다른 비슷한 요소. 눌러 보지 않고 자리만 적는다
+    like: str | None = None  # 제목만 다르고 모양이 같은 화면(상품 상세 같은 것)의 번호. 이 화면의 버튼은 눌러 보지 않는다
     keys: frozenset = field(default_factory=frozenset, repr=False)
     top: frozenset = field(default_factory=frozenset, repr=False)  # 내리기 전의 요소 배치
     frontier: frozenset = field(default_factory=frozenset, repr=False)  # 마지막으로 내려 본 자리의 배치
     place: frozenset = field(default_factory=frozenset, repr=False)  # 이 화면을 떠날 때의 자리 (placed)
     groups: dict = field(default_factory=dict, repr=False)
     seen: set = field(default_factory=set, repr=False)
+    under: frozenset = field(default_factory=frozenset, repr=False)  # 시트일 때 그 밑에 깔린 요소
 
     def to_doc(self) -> dict:
-        hidden = ("keys", "top", "frontier", "place", "groups", "seen", "scroll_done")
+        hidden = ("keys", "top", "frontier", "place", "groups", "seen", "scroll_done", "under")
         return {f: (list(v) if isinstance(v, list) else v) for f, v in self.__dict__.items() if f not in hidden}
 
 
@@ -323,10 +347,12 @@ class Explorer:
         self.permissions: list[str] = []
         self.notes: list[str] = []
         self.seen_dest: dict[str, list[str]] = {}  # 셀렉터 → 지금까지 도착한 화면들
+        self.by_shape: dict[frozenset, str] = {}  # 제목을 뺀 화면의 모양 → 처음 본 화면
         self.started = time.time()
         self._t0 = clock()
         self._last_screen = None
         self.home_app: str | None = None
+        self.size: list[float] | None = None  # 화면 크기(pt). 좌표를 만들 때 쓴다
 
     # 화면 읽기 -----------------------------------------------------------
 
@@ -355,6 +381,8 @@ class Explorer:
             fp = fingerprint(screen)[0]
             if (fp == prev and not is_loading(screen)) or self.clock() >= deadline:
                 self._last_screen = screen
+                if screen.w and screen.h:
+                    self.size = [screen.w, screen.h]
                 return screen
             prev = fp
             self.sleep(self.opts.settle)
@@ -458,7 +486,7 @@ class Explorer:
             return known
         if len(self.nodes) >= self.opts.max_screens:
             return None
-        active = active_elements(screen, base)
+        active = active_elements(screen, base, under=source.under if source else None)
         node_id = f"S{len(self.nodes) + 1}"
         title = _title(active, screen) or f"화면 {len(self.nodes) + 1}"
         same = sum(1 for n in self.nodes.values() if n.title == title or n.title.startswith(f"{title} ("))
@@ -472,7 +500,11 @@ class Explorer:
             anchor=_anchor(screen, active, source.keys if source else frozenset()),
             overlay=len(active) < len(screen.elements), elements=len(screen.elements), keys=keys,
         )
-        node.actions = candidates(screen, active, self.opts, groups=node.groups, seen=node.seen)
+        if node.overlay:
+            node.under = frozenset(screen.elements) - frozenset(active)
+        found = candidates(screen, active, self.opts, groups=node.groups, seen=node.seen)
+        node.actions = [a for a in found if a["result"] != "alike"]
+        node.alike = [a for a in found if a["result"] == "alike"]
         node.top = node.frontier = sel.layout(screen)
         # 알림창과 시트는 내리지 않는다. 시트는 밀면 크기가 바뀌거나 닫힐 수 있다
         node.scroll_done = (node.overlay or self.opts.max_scrolls <= 0 or depth >= self.opts.max_depth
@@ -481,6 +513,21 @@ class Explorer:
             for a in node.actions:
                 if a["result"] == "pending":
                     a.update(result="skipped", reason=f"깊이 {self.opts.max_depth} 한도", limit=True)
+        # 제목만 다르고 모양이 같은 화면(상품마다 있는 상세 화면 같은 것)은 처음 본 하나만 눌러 본다
+        # 모양은 누를 수 있는 것들로 본다. 상품 이름이나 값 같은 글자는 화면마다 달라도 된다
+        shape = frozenset((a["type"], (a.get("selector") or {}).get("id") or a.get("label"))
+                          for a in found if not a.get("tab"))
+        twin = self.by_shape.setdefault(shape, node_id) if len(shape) >= TWIN_MIN else node_id
+        if twin != node_id and source is not None:
+            node.like = twin
+            node.scroll_done = True
+            for a in node.actions:
+                if a["result"] != "pending" or a.get("tab"):
+                    continue
+                if a.get("selector") == {"id": "BackButton"}:
+                    a.update(result=source.id, assumed=True)
+                else:
+                    a["result"] = "alike"
         try:
             self.backend.screenshot(self.udid, str(self.out / f"{node_id}.png"))
             node.shot = f"{node_id}.png"
@@ -715,7 +762,8 @@ class Explorer:
             if area is None:
                 return node
         found = candidates(after, active, self.opts, groups=node.groups, seen=node.seen, area=area)
-        node.actions.extend(found)
+        node.actions.extend(a for a in found if a["result"] != "alike")
+        node.alike.extend(a for a in found if a["result"] == "alike")
         node.keys = node.keys | fingerprint(after)[1]
         node.frontier = sel.layout(after)
         node.place = placed(after)
@@ -728,17 +776,42 @@ class Explorer:
                     a["shot"] = name
             except SimapError:
                 pass
+        for a in found:
+            a["swipes"] = node.swipes  # 맨 위에서 몇 번 내린 자리의 좌표인지
         if moved and node.swipes >= self.opts.max_scrolls:
             node.scroll_done = node.scroll_limit = True
         self.on_event({"kind": "scroll", "id": node.id, "title": node.title, "swipes": node.swipes,
                        "actions": sum(1 for a in found if a["result"] == "pending")})
         return node
 
+    def _twin_actions(self, node: Node) -> list[dict]:
+        """모양이 같은 화면의 버튼은 처음 본 화면에서 눌러 본 결과를 미루어 적는다."""
+        tpl = self.nodes[node.like]
+        key = lambda a: json.dumps(a.get("selector"), sort_keys=True, ensure_ascii=False)  # noqa: E731
+        why = f"‘{tpl.title}’ 화면과 같은 모양이라 눌러 보지 않았습니다"
+
+        def borrowed(a: dict, t: dict | None) -> dict:
+            r = t["result"] if t else None
+            if r in self.nodes or r in ("same", "external"):
+                return {**a, "result": r, "assumed": True}
+            if r == "skipped":
+                return {**a, "result": "skipped", "reason": t.get("reason", why)}
+            return {**a, "result": "skipped", "reason": why}
+
+        theirs = {key(a): a for a in tpl.actions if a.get("selector")}
+        out = [borrowed(a, theirs.get(key(a))) if a["result"] == "alike" else a for a in node.actions]
+        mine = {key(a) for a in node.actions if a.get("selector")}
+        # 내려야 보이는 버튼은 이 화면에서 내려 보지 않았으니 자리도 처음 본 화면의 것을 빌린다
+        out += [borrowed(t, t) | {"assumed": True} for t in tpl.actions
+                if t.get("scroll") and t.get("selector") and key(t) not in mine]
+        return out
+
     def _save(self, *, reason: str, partial: bool) -> dict:
-        screens = [n.to_doc() for n in self.nodes.values()]
+        screens = [n.to_doc() | ({"actions": self._twin_actions(n)} if n.like else {}) for n in self.nodes.values()]
         count = lambda r: sum(1 for n in self.nodes.values() for a in n.actions if a["result"] == r)  # noqa: E731
         doc = {
             "version": MAP_VERSION, "app": self.app, "device": self.udid, "partial": partial,
+            "size": self.size,
             "started": round(self.started, 1), "ended": round(time.time(), 1), "stop_reason": reason,
             "options": {"max_screens": self.opts.max_screens, "max_depth": self.opts.max_depth,
                         "max_actions": self.opts.max_actions, "max_minutes": self.opts.max_minutes,
@@ -747,7 +820,8 @@ class Explorer:
                       "scrolls": self.swipes_done, "pending": count("pending"),
                       "skipped": count("skipped"), "external": count("external"),
                       "unreachable": count("unreachable"),
-                      "omitted": sum(a.get("omitted", 0) for n in self.nodes.values() for a in n.actions)},
+                      "omitted": sum(a.get("omitted", 0) for n in self.nodes.values() for a in n.actions),
+                      "twins": sum(1 for n in self.nodes.values() if n.like)},
             "permissions": self.permissions, "notes": sorted(set(self.notes)), "screens": screens,
         }
         tmp = self.out / "map.json.tmp"

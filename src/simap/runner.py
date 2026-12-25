@@ -45,6 +45,7 @@ class Runner:
         self.clock = clock
         self._sleep = sleep
         self.last_read = None  # 방금 통과한 expect_text가 화면에서 읽은 글자
+        self.last_done: dict = {}  # 방금 한 조작의 실제 값: 누른 좌표(point), 민 자리(swipe), 내린 횟수(swipes)
 
     # 중단을 바로 알아채도록 긴 대기를 잘게 나눈다
     def pause(self, seconds: float, *, any_stop: bool = False) -> None:
@@ -98,6 +99,7 @@ class Runner:
         elif kind in ("tap", "long_press"):
             x, y = self._wait(lambda s: sel.resolve_point(s, step["target"]), wait)
             b.tap(udid, x, y, hold=step.get("seconds") if kind == "long_press" else None)
+            self.last_done = {"point": [round(x, 1), round(y, 1)]}
             self.pause(self.settle)
         elif kind == "type":
             b.type(udid, step["text"])
@@ -113,6 +115,8 @@ class Runner:
                 end[0] * screen.w, end[1] * screen.h,
                 step["seconds"],
             )
+            self.last_done = {"swipe": [round(start[0] * screen.w, 1), round(start[1] * screen.h, 1),
+                                        round(end[0] * screen.w, 1), round(end[1] * screen.h, 1)]}
             self.pause(self.settle)
         elif kind == "scroll_to":
             broken = []
@@ -134,7 +138,8 @@ class Runner:
                 self.pause(self.settle)
                 return True
             try:
-                scroll_to(step["target"], read=lambda: b.screen(udid), swipe=swipe, max_swipes=step["max"])
+                self.last_done = {"swipes": scroll_to(step["target"], read=lambda: b.screen(udid), swipe=swipe,
+                                                      max_swipes=step["max"])[2]}
             except NotFound as e:
                 raise TimedOut(str(e), missing=True) from e
         elif kind == "wait_visible":
@@ -169,6 +174,7 @@ class Runner:
                 raise Cancelled("중단 요청으로 멈췄습니다")
             text = label(step)
             self.last_read = None
+            self.last_done = {}
             self.on_event({"kind": "step_start", "index": i, "total": total, "label": text})
             started = self.clock()
             try:
@@ -191,7 +197,7 @@ class Runner:
             self.on_event(
                 {"kind": "step_ok", "index": i, "label": text,
                  "seconds": round(self.clock() - started, 2)}
-                | ({"read": self.last_read} if self.last_read is not None else {})
+                | ({"read": self.last_read} if self.last_read is not None else {}) | self.last_done
             )
             if step.get("on_success"):
                 raise Finished(i, text, step["on_success"])

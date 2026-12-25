@@ -492,12 +492,14 @@ def test_run_flow는_스텝마다_시작과_성공_이벤트를_순서대로_낸
     runner.run_flow(flow)
     assert events == [
         {"kind": "step_start", "index": 0, "total": 2, "label": "누르기 “더하기”"},
-        {"kind": "step_ok", "index": 0, "label": "누르기 “더하기”", "seconds": 0.5},
+        {"kind": "step_ok", "index": 0, "label": "누르기 “더하기”", "seconds": 0.5,
+         "point": events[1].get("point")},  # 누른 좌표를 함께 남긴다 (좌표 스크립트를 만들 때 쓴다)
         {"kind": "step_start", "index": 1, "total": 2, "label": "글자 확인 #count-label = “횟수: 1”"},
         {"kind": "step_ok", "index": 1, "label": "글자 확인 #count-label = “횟수: 1”", "seconds": 0.0,
          "read": "횟수: 1"},  # 확인 스텝은 화면에서 읽은 글자를 함께 남긴다
     ]
     assert backend.count == 1
+    assert isinstance(events[1]["point"], list) and len(events[1]["point"]) == 2
 
 
 def test_run_flow는_실패한_스텝에서_StepFailed를_내고_이후_스텝은_실행하지_않는다():

@@ -545,3 +545,58 @@ def test_extra_deny_words_keep_named_buttons_unpressed(tmp_path):
     assert "go-profile" not in app.pressed
     assert "위험" in {a["label"]: a.get("reason", "") for a in by_title(doc)["홈"]["actions"]}["프로필"]
     assert set(by_title(doc)) == {"홈"}
+
+
+def test_시트_안에서_넘어간_화면은_밑에_깔린_화면의_버튼을_자기_것으로_적지_않는다(tmp_path):
+    home = page("홈", el("공지 열기", id="open-notice"), el("지도", id="go-map"))
+    sheet = [el("공지", type="Heading", y=300), el("닫기", id="close", y=350), el("자세히", id="more", y=400)]
+    detail = [el("Back", id="BackButton", y=300), el("공지 상세", type="Heading", y=350), el("확인", id="ok", y=400)]
+    screens = {"home": home, "sheet": home + sheet, "detail": home + detail, "map": page("지도", el("Back", id="BackButton"))}
+    moves = {("home", "open-notice"): "sheet", ("sheet", "close"): "home", ("sheet", "more"): "detail",
+             ("detail", "BackButton"): "sheet", ("home", "go-map"): "map", ("map", "BackButton"): "home"}
+    doc = explorer(FakeApp(screens, moves), tmp_path).run()
+    found = by_title(doc)
+    assert "공지 상세" in found, list(found)
+    labels = [a["label"] for a in found["공지 상세"]["actions"]]
+    assert "확인" in labels and "지도" not in labels and "공지 열기" not in labels
+    assert found["공지 상세"]["overlay"] is True
+
+
+def detail(name):
+    return page(name, el("Back", id="BackButton"), el("담기", id="add"), el("찜하기", id="like"), el("후기 보기", id="reviews"),
+                el("수량 늘리기", id="qty-plus"), el("수량 줄이기", id="qty-minus"))
+
+
+def catalog_app():
+    """상품 셋의 상세 화면이 제목만 다르고 모양이 같다."""
+    screens = {
+        "home": page("상점", el("사과"), el("배"), el("감")),
+        "사과": detail("사과"), "배": detail("배"), "감": detail("감"),
+        "reviews": page("후기", el("Back", id="BackButton"), el("도움돼요", id="helpful")),
+    }
+    moves = {("home", k): k for k in ("사과", "배", "감")}
+    moves |= {(k, "BackButton"): "home" for k in ("사과", "배", "감")}
+    moves |= {(k, "reviews"): "reviews" for k in ("사과", "배", "감")}
+    moves[("reviews", "BackButton")] = "사과"
+    return FakeApp(screens, moves)
+
+
+def test_제목만_다르고_모양이_같은_화면은_하나만_눌러_본다(tmp_path):
+    app = catalog_app()
+    doc = explorer(app, tmp_path).run()
+    found = by_title(doc)
+    assert {"사과", "배", "감", "후기"} <= set(found), "화면 자체는 모두 지도에 있다"
+    assert found["배"]["like"] == found["사과"]["id"] and found["감"]["like"] == found["사과"]["id"]
+    assert app.pressed.count("add") == 1 and app.pressed.count("like") == 1, "버튼은 처음 본 화면에서만 눌러 본다"
+    assert [k for k in app.pressed if k in ("배", "감")] == ["배", "감"], "모양이 같은 화면에는 한 번씩만 들어가 본다"
+    assert doc["stats"]["twins"] == 2 and doc["partial"] is False
+
+
+def test_모양이_같은_화면의_버튼은_처음_본_화면의_결과를_미루어_적는다(tmp_path):
+    found = by_title(explorer(catalog_app(), tmp_path).run())
+    pear = {a["label"]: a for a in found["배"]["actions"]}
+    assert pear["후기 보기"]["result"] == found["후기"]["id"] and pear["후기 보기"]["assumed"] is True
+    assert pear["담기"]["result"] == "same" and pear["담기"]["assumed"] is True
+    assert pear["뒤로"]["result"] == found["상점"]["id"], "뒤로는 이 화면에 온 곳으로 돌아간다"
+    assert all(a["result"] not in ("alike", "pending") for a in found["배"]["actions"])
+    assert all(a.get("frame") for a in found["배"]["actions"]), "자리는 이 화면에서 읽은 것이다"
