@@ -476,7 +476,15 @@ def cmd_do(args, ws, backend):
 def cmd_guide(args, ws, backend):
     from pathlib import Path
 
-    print((Path(__file__).parent / "agent_guide.md").read_text(encoding="utf-8"), end="")
+    text = (Path(__file__).parent / "agent_guide.md").read_text(encoding="utf-8")
+    if args.topic == "flow":
+        # 플로우를 쓰는 데 필요한 절만. 맡은 일 하나만 아는 에이전트에게 다른 기능을 보여 주지 않는다
+        head, *parts = re.split(r"(?m)^(?=## )", text)
+        keep = ("## 규칙", "## 2.", "## 3.", "## 4.", "## 막혔을 때")
+        text = head + "".join(p for p in parts if p.startswith(keep))
+        text = text.replace(" `auto run`은 한도까지 돌고도 조건을 못 채우면 3.", "")
+        text = "".join(line for line in text.splitlines(keepends=True) if "simap loop add" not in line)
+    print(text, end="")
     return 0
 
 
@@ -1087,7 +1095,8 @@ def build_parser() -> argparse.ArgumentParser:
     sp.add_argument("--device", metavar="기기")
     sp.add_argument("--timeout", type=float, default=10.0, metavar="초", help="요소를 기다리는 시간 (기본 10초)")
     sp.add_argument("--tree", action="store_true", help="실행한 뒤의 화면 요소도 함께 알려 줌 (--json과 함께)")
-    add("guide", cmd_guide, "에이전트(다른 프로그램)가 simap을 쓰는 법")
+    sp = add("guide", cmd_guide, "에이전트(다른 프로그램)가 simap을 쓰는 법")
+    sp.add_argument("topic", nargs="?", choices=["flow"], help="flow: 화면 읽기와 플로우 쓰기만")
     sp = add("record", cmd_record, "터미널에서 요소를 번호로 골라 플로우 만들기")
     sp.add_argument("name", metavar="플로우이름")
     sp.add_argument("--app", metavar="번들ID", help="맨 처음에 실행할 앱")

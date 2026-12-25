@@ -186,6 +186,13 @@ def test_status와_ls는_루프의_마지막_실행을_준다(cli):
     assert out_json(cli("--json", "ls"))["loops"][0]["run"]["ok"] == 1
 
 
+def test_guide_flow는_플로우를_쓰는_데_필요한_절만_찍는다(cli):
+    out = cli("guide", "flow").out
+    assert "## 4. 플로우 쓰기" in out and "## 2. 화면 읽기" in out and "## 규칙" in out
+    for hidden in ("simap auto", "auto run", "## 5.", "## 6.", "## 7.", "loop add"):
+        assert hidden not in out, hidden
+
+
 def test_guide는_안내를_찍는다(cli):
     r = cli("guide")
     assert r.code == 0 and "--json" in r.out and "flow add" in r.out

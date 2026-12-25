@@ -25,7 +25,7 @@ import sys
 import time
 
 __all__ = [
-    "SimError", "NotThere", "Finished", "use", "scroll_to", "text_is", "launch", "terminate", "tap", "tap_on", "long_press", "swipe", "scroll_down", "scroll_up",
+    "SimError", "NotThere", "Finished", "use", "scroll_to", "text_is", "whereami", "launch", "terminate", "tap", "tap_on", "long_press", "swipe", "scroll_down", "scroll_up",
     "type_text", "press_key", "elements", "find", "visible", "read", "wait_visible", "wait_gone",
     "expect_text", "shot", "sleep", "loop", "Page", "Button", "press", "goto", "at", "current", "log",
 ]
@@ -80,7 +80,8 @@ def _axe() -> str:
         bundled = sorted(glob.glob(os.path.expanduser("~/.simap/tools/axe-*/axe")))
         found = bundled[-1] if bundled else shutil.which("axe")
     if not found or not os.path.exists(found):
-        raise SimError("AXe를 찾을 수 없습니다. `simap setup`으로 설치하거나 SIMAP_AXE에 경로를 넣으세요")
+        raise SimError("AXe를 찾을 수 없습니다. `simap setup`으로 설치하거나, simap이 없으면 AXe(github.com/cameroncooke/AXe)를 "
+                       "받아 SIMAP_AXE에 실행 파일의 경로를 넣으세요")
     _cfg["axe"] = found
     return found
 
@@ -323,11 +324,11 @@ def terminate(app: str | None = None) -> None:
         pass
 
 
-def _send_tap(x: float, y: float, hold: float | None = None) -> None:
+def _send_tap(x: float, y: float, hold: float | None = None, what: str = "") -> None:
     cmd = [_axe(), "tap", "-x", f"{x:.1f}", "-y", f"{y:.1f}", "--udid", _udid()]
     if hold:
         cmd += ["--hold", f"{hold:g}"]
-    log(f"  누름 ({x:g}, {y:g})" + (f" {hold:g}초" if hold else ""))
+    log(f"  누름 ({x:g}, {y:g})" + (f" {hold:g}초" if hold else "") + (f"  {what}" if what else ""))
     _run(cmd, timeout=30)
     time.sleep(_cfg["settle"])
 
@@ -421,7 +422,7 @@ def _reachable(els: list[dict], found: list[dict], *, room: bool = False) -> lis
 
 
 def tap(x: float, y: float, *, timeout: float | None = None, hold: float | None = None,
-        follow: bool | None = None, **sel) -> tuple[float, float]:
+        follow: bool | None = None, force: bool = False, **sel) -> tuple[float, float]:
     """좌표 (x, y)를 누른다. 실제로 누른 좌표를 돌려준다.
 
     조건(id=, label=, type=…)을 주면 그 요소가 그 자리에 있을 때까지 기다렸다가 누른다. 화면이 아직
@@ -430,6 +431,11 @@ def tap(x: float, y: float, *, timeout: float | None = None, hold: float | None 
     """
     if not sel:
         _screen_size()  # 확인할 요소가 없어도, 좌표를 잰 화면 크기와 같은지는 본다
+        risky = next((b for page in _pages().values() for b in page.buttons().values()
+                      if b.danger and b.point == (x, y)), None)
+        if risky is not None and not force:
+            raise SimError(f"({x:g}, {y:g})은(는) 위험할 수 있는 버튼 {risky!r}의 자리라 누르지 않았습니다. "
+                           f"정말 누르려면 press({risky!r}, force=True)")
         _send_tap(x, y, hold)
         return x, y
     follow = _cfg["follow"] if follow is None else follow
@@ -464,7 +470,7 @@ def tap(x: float, y: float, *, timeout: float | None = None, hold: float | None 
                 raise err
             raise NotThere(f"({x:g}, {y:g}) 자리에 {_describe(sel)} 요소가 없습니다. 화면이 다르거나 아직 뜨지 않았습니다")
         time.sleep(0.4)
-    _send_tap(*at_xy, hold)
+    _send_tap(*at_xy, hold, _describe(sel))
     return at_xy
 
 
@@ -607,7 +613,22 @@ def _pages() -> dict:
 
 
 def current():
-    """지금 있다고 알고 있는 화면(Page 클래스). 모르면 None."""
+    """지금 있는 화면(Page 클래스). 기억하는 것이 없으면 화면을 읽어 알아본다. 알 수 없으면 None."""
+    return _state["page"] or whereami()
+
+
+def whereami():
+    """화면을 읽어 지금 어느 화면인지 알아본다. 하나로 정해지면 그 Page를 기억하고 돌려준다. 아니면 None."""
+    hits = []
+    for page in _pages().values():
+        if not page.anchor:
+            continue
+        try:
+            at(page, 0)
+            hits.append(page)
+        except NotThere:
+            pass
+    _state["page"] = hits[0] if len(hits) == 1 else None
     return _state["page"]
 
 
@@ -659,6 +680,7 @@ def press(button: Button, *, force: bool = False, timeout: float | None = None):
         at(button.page, timeout)
         if not button.page.anchor and not button.sel:
             log(f"  확인 없이 누름: {button!r} (화면도 요소도 확인할 것이 없습니다)")
+    log(f"  {button!r}")
     need = button.swipes - _state["scrolled"]
     if need > 0:
         scroll_down(need)
@@ -757,6 +779,8 @@ def goto(page, *, relaunch: bool | None = None, assumed: bool = False):
     (도착은 그래도 확인한다).
     """
     here = _state["page"]
+    if here is None and not relaunch:
+        here = whereami()  # 새로 돌린 스크립트여도, 앱이 이미 어느 화면에 있으면 거기서 이어 간다
     if here is not None and not relaunch:
         try:
             at(here, 2.0)  # 기억하는 화면에 정말 있는지 본다. 사람이 만졌거나 tap()으로 옮겨 갔을 수 있다
@@ -765,7 +789,9 @@ def goto(page, *, relaunch: bool | None = None, assumed: bool = False):
     path = _route(here, page, assumed) if here is not None and not relaunch else None
     if path is None:
         if relaunch is False:
-            raise SimError(f"지금 화면에서 ‘{page.title}’까지 가는 길이 없습니다")
+            where = f"지금 화면(‘{here.title}’)에서" if here is not None else "지금 화면이 어디인지 알 수 없어"
+            raise SimError(f"{where} ‘{page.title}’까지 가는 길을 찾지 못했습니다. relaunch=False를 빼면 앱을 다시 켜서 "
+                           "처음 화면부터 갑니다" + ("" if assumed else ". 미루어 적은 길까지 쓰려면 assumed=True"))
         start = next((p for p in _pages().values() if p.start), None)
         if start is None:
             raise SimError("처음 화면(start = True)이 정의돼 있지 않습니다")

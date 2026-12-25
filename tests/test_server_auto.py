@@ -46,7 +46,7 @@ def test_지도만_있으면_다음에_할_일이_좌표_찾기다(client):
 def test_좌표_코드를_만들면_화면별_좌표와_파일이_생긴다(client):
     assert client.post("/api/auto/code", {"app": "dev.fake.app"}).status == 200
     data = client.get("/api/auto?app=dev.fake.app").json
-    assert [s["done"] for s in data["stages"][:5]] == [False, True, True, True, True]
+    assert [s["done"] for s in data["stages"][:5]] == [True] * 5, "지도가 있으면 앱 켜기는 이미 한 것이다"
     home = data["coords"]["screens"][0]
     assert home["title"] == "홈" and any(p["name"] == "목록_보기" and p["x"] == 150 for p in home["points"])
     code = client.get("/api/auto/file/dev.fake.app/pages.py")
