@@ -594,7 +594,7 @@ def test_script_py는_좌표와_되풀이_조건을_적는다():
     for line in ("    launch()", "    tap(150, 70, id='go-list')", "    scroll_to(max=10, label='항목 9')",
                  "    tap(200, 400)", "    type_text('홍길동')", "    swipe(200, 560, 200, 240, 0.3)",
                  "    expect_text(equals='1', timeout=3, id='count')", "    shot('끝')",
-                 "    return visible(id='goal')", "default=20, help='횟수 한도 (기본 %(default)s)'", "default=5, help='시간 한도(분)'",
+                 "    return visible(id='goal')", "default=20, help='횟수 한도 (기본 %(default)s)'", "default=5, help='시간 한도(분) (기본 %(default)s)'",
                  "default=1.5,", "default=True, help='실패해도"):
         assert line in code, line
     assert "        tap_on(timeout=2, label='확인, 계속')" in code, "좌표를 못 잰 선택 스텝은 요소를 찾아 누른다"
