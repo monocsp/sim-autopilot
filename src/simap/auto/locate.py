@@ -46,7 +46,7 @@ RESERVED = {"id", "title", "anchor", "start", "buttons", "here", "ID", "TITLE", 
             "Page", "Button", "SimError", "Finished", "use", "launch", "terminate", "tap", "long_press", "swipe",
             "scroll_down", "scroll_up", "scroll_to", "type_text", "press_key", "elements", "find", "visible", "read",
             "wait_visible", "wait_gone", "expect_text", "shot", "sleep", "loop", "press", "goto", "at", "current", "log",
-            "NotThere", "tap_on", "text_is", "XY", "STAMP", "coords", "pages", "simrun", "overlay"}
+            "NotThere", "tap_on", "text_is", "whereami", "XY", "STAMP", "coords", "pages", "simrun", "overlay", "depth"}
 
 
 def _unique(name: str, used: set) -> str:

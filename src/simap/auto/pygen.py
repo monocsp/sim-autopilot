@@ -83,6 +83,12 @@ def _kwargs(sel: dict) -> str:
     return "".join(f", {k}={v!r}" for k, v in sel.items() if k in ("id", "label", "label_contains", "type", "value", "nth"))
 
 
+def _example(doc: dict) -> str:
+    """예로 들 화면: 시트나 알림창이 아닌 것 가운데 가장 깊은 곳."""
+    plain = [s for s in doc["screens"] if not s.get("overlay")] or doc["screens"]
+    return max(plain, key=lambda s: len(s.get("path") or []))["name"]
+
+
 def pages_py(doc: dict) -> str:
     """화면마다 클래스 하나. 버튼은 좌표(coords.py)와 가는 화면을 안다."""
     _check(doc)
@@ -91,9 +97,14 @@ def pages_py(doc: dict) -> str:
         '"""화면별 버튼과 화면 사이의 길. simap이 화면 지도에서 만든 파일이다 (simap auto pages).',
         "",
         "    from pages import *",
-        f"    goto({doc['screens'][-1]['name']})          # 그 화면까지 알아서 간다",
+        f"    goto({_example(doc)})          # 그 화면까지 알아서 간다 (앱이 이미 어느 화면에 있으면 거기서부터)",
         "    press(어느화면.어느버튼)   # 누르고, 가는 화면이 있으면 도착을 확인한다",
+        "    print(read(id='요소id'), visible(label='글자'))        # 화면의 글자 읽기, 보이는지",
+        "    loop(lambda: press(어느화면.어느버튼), until=lambda: visible(label='끝'), times=10)",
         "",
+        "버튼 옆 주석의 (추정)과 assumed=True는 탐색이 눌러 보지 않고 모양이 같은 화면에서 미루어 적은 길이다.",
+        "goto는 그런 길을 쓰지 않는다(goto(화면, assumed=True)로만). danger=True는 press(버튼, force=True)로만 눌린다.",
+        "화면에 있는 요소의 id와 글자는 elements()로 본다.",
         "좌표는 coords.py에, 누르고 기다리는 일은 simrun.py에 있다.",
         '"""',
         "",
@@ -112,6 +123,7 @@ def pages_py(doc: dict) -> str:
                 f"    anchor = {s.get('anchor')!r}"]
         if s.get("overlay"):
             out.append("    overlay = True  # 시트나 알림창처럼 다른 화면 위에 뜬다")
+        out.append(f"    depth = {len(s.get('path') or [])}  # 처음 화면에서 몇 번 눌러야 닿는지")
         if s["id"] == doc["screens"][0]["id"]:
             out.append("    start = True  # 앱을 켜면 처음 나오는 화면")
         for p in s["points"]:
@@ -122,7 +134,8 @@ def pages_py(doc: dict) -> str:
                 args += f", swipes={p['swipes']}"
             if p.get("danger"):
                 args += ", danger=True"
-            if p.get("assumed") and p["kind"] == "go":
+            if p.get("assumed") and p["kind"] == "go" and not p.get("tab"):
+                # 탭 막대의 단추는 어느 화면에서 눌러도 같은 곳으로 간다. 미루어 적은 것이어도 길로 쓴다
                 args += ", assumed=True"
             args += _kwargs(p.get("selector") or p.get("check") or {})
             note = _note(p, names)

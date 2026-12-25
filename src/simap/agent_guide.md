@@ -179,7 +179,8 @@ simap --json auto all --app 번들ID --yes   # 1~5를 한 번에
   자리인지), `kind`(go 다른 화면으로, stay 그대로, skip 탐색이 누르지 않음, alike 번호만 다른 비슷한 것, untried), `to`, `selector`,
   `danger`, `check`(selector가 없을 때 그 자리에 있어야 할 것). 같은 이름의 버튼이 여럿이어도 자리마다 하나씩 들어 있다.
 - `pages.py`를 쓰는 코드는 그 폴더에서 돌린다: `from pages import *` 뒤에 `goto(화면)`, `press(화면.버튼)`, `tap(x, y, id=…)`,
-  `visible(id=…)`, `read(id=…)`, `loop(once, until=…, times=…, minutes=…)`. `press`는 `danger=True`인 버튼을 막는다.
+  `visible(id=…)`, `read(id=…)`, `loop(once, until=…, times=…, minutes=…)`. `press`는 `danger=True`인 버튼을 막고, 확인 없는 `tap(x, y)`도 그 버튼의 자리는 누르지 않는다(`force=True`로만).
+  `goto`는 앱이 이미 어느 화면에 있는지 알아보고(`whereami()`) 거기서부터 간다. 알 수 없으면 앱을 다시 켠다.
 - `auto script`는 좌표를 재려고 플로우를 실제로 한 번 돌린다. 끝나는 조건(`--times`, `--max-minutes`, `--until-visible`,
   `--until-gone`, `--loop 루프이름`)이 없으면 만들지 않는다.
 - 만든 스크립트는 simap 없이 `python3 이름.py`로도 돈다(`simrun.py`와 AXe만 필요). 좌표 옆의 `id=`·`label=`은 그 자리에

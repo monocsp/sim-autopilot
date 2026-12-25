@@ -162,8 +162,8 @@ def script_py(doc: dict) -> str:
     out += [
         "def main():",
         "    p = argparse.ArgumentParser(description=__doc__.splitlines()[0])",
-        f"    p.add_argument('--times', type=int, default={default('times')}, help='횟수 한도')",
-        f"    p.add_argument('--minutes', type=float, default={default('minutes')}, help='시간 한도(분)')",
+        f"    p.add_argument('--times', type=int, default={default('times')}, help='횟수 한도 (기본 %(default)s)')",
+        f"    p.add_argument('--minutes', type=float, default={default('minutes')}, help='시간 한도(분) (기본 %(default)s)')",
         f"    p.add_argument('--pause', type=float, default={default('pause', '0.0')}, help='회차 사이에 쉬는 시간(초)')",
         f"    p.add_argument('--keep-going', action='store_true', default={bool(loop.get('keep_going'))}, help='실패해도 다음 회차로')",
         "    p.add_argument('--udid', help='시뮬레이터 UDID (켜진 기기가 하나면 생략)')",

@@ -221,10 +221,13 @@ ul.picks li.off { font-size: 13px; color: var(--muted); padding: 2px 4px; }
 .legend { display: flex; gap: 4px 16px; flex-wrap: wrap; font-size: 12px; color: var(--muted); margin-top: 8px; }
 
 .stages { display: flex; gap: 6px; flex-wrap: wrap; list-style: none; padding: 0; margin: 0 0 16px; counter-reset: st; }
-.stages li { counter-increment: st; border: 1px solid var(--line); border-radius: 16px; padding: 3px 12px; font-size: 13px; color: var(--muted); }
+.stages { align-items: center; }
+.stages li { counter-increment: st; padding: 2px 0; font-size: 13px; color: var(--muted); cursor: default; }
 .stages li::before { content: counter(st) ". "; }
-.stages li.done { color: var(--ok); border-color: var(--ok); background: var(--ok-soft); }
-.stages li.stale { color: var(--warn); border-color: var(--warn); background: var(--warn-soft); }
+.stages li + li { padding-left: 10px; border-left: 1px solid var(--line); }
+.stages li.done { color: var(--ok); }
+.stages li.done::after { content: " ✓"; }
+.stages li.stale { color: var(--warn); }
 .auto-coords { display: grid; grid-template-columns: minmax(200px, 260px) 1fr; gap: 16px; margin-top: 14px; align-items: start; }
 @media (max-width: 760px) { .auto-coords { grid-template-columns: 1fr; } }
 #auto-spots { position: absolute; inset: 0; }
@@ -507,8 +510,8 @@ details .body { display: grid; gap: 12px; margin-top: 10px; }
             <label for="auto-screen" style="margin:0">화면</label>
             <select id="auto-screen" name="auto-screen" autocomplete="off"></select>
             <span class="grow"></span>
-            <button class="quiet small" id="auto-view-coords">coords.py 보기</button>
-            <button class="quiet small" id="auto-view-pages">pages.py 보기</button>
+            <button class="quiet small" id="auto-view-coords" title="coords.py">좌표 코드 보기</button>
+            <button class="quiet small" id="auto-view-pages" title="pages.py">화면별 코드 보기</button>
           </div>
           <div class="auto-table-wrap"><table class="auto-table" id="auto-table"></table></div>
         </div>
@@ -529,7 +532,7 @@ details .body { display: grid; gap: 12px; margin-top: 10px; }
             <input id="auto-until" name="auto-until" placeholder="글자나 id=값 (예: 목표 달성)" autocomplete="off" hidden>
           </div>
         </div>
-        <div><button class="primary" id="auto-make">스크립트 만들기</button></div>
+        <div><button class="primary" id="auto-make" title="플로우를 실제 기기에서 한 번 돌려 누르는 자리의 좌표를 잽니다">한 번 돌려 스크립트 만들기</button></div>
       </div>
       <p id="auto-make-error" class="error small" role="alert" hidden></p>
       <div class="cards" id="auto-scripts" style="margin-top:14px"></div>
@@ -2341,7 +2344,7 @@ function autoPointNote(p, names) {
   const out = [];
   if (p.kind === "go") out.push("→ " + (names[p.to] || p.to) + (p.assumed ? " (추정)" : ""));
   else if (p.kind === "alike") out.push(`‘${p.like}’과 비슷한 것`);
-  else if (p.reason) out.push(p.reason);
+  else if (p.reason) out.push(p.reason + (p.danger ? ". 탐색이 누르지 않았고, 화면별 코드의 press()도 막습니다" : ""));
   else if (p.kind === "stay") out.push("화면이 그대로");
   if (p.swipes) out.push(`${p.swipes}번 내린 자리`);
   return out.join(" · ");

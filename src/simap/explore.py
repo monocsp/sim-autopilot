@@ -41,7 +41,7 @@ NEVER_TAP = {"CheckBox": SWITCH, "Switch": SWITCH, "TextField": FIELD, "SecureTe
 STRUCTURAL = (*TAPPABLE, "Heading", "CheckBox", "Switch", "TextField", "SecureTextField", "Sheet")
 DENY = (
     "삭제", "지우", "제거", "결제", "구매", "주문", "송금", "이체", "로그아웃", "탈퇴", "전송", "보내기",
-    "초기화", "재설정", "차단", "신고", "게시",
+    "초기화", "재설정", "차단", "신고", "게시", "비우",
     "delete", "remove", "erase", "pay", "buy", "purchase", "order", "sign out", "log out", "logout",
     "send", "reset", "submit", "post", "block", "report",
 )
@@ -789,6 +789,8 @@ class Explorer:
         tpl = self.nodes[node.like]
         key = lambda a: json.dumps(a.get("selector"), sort_keys=True, ensure_ascii=False)  # noqa: E731
         why = f"‘{tpl.title}’ 화면과 같은 모양이라 눌러 보지 않았습니다"
+        why_not_yet = (f"‘{tpl.title}’ 화면과 같은 모양인데, 그 화면에서도 아직 눌러 보지 못했습니다 "
+                       "(탐색이 한도에 닿아 도중에 끝남. 한도를 늘려 다시 탐색하거나 ‘플로우 만들기’에서 직접 누르며 만드세요)")
 
         def borrowed(a: dict, t: dict | None) -> dict:
             r = t["result"] if t else None
@@ -796,6 +798,9 @@ class Explorer:
                 return {**a, "result": r, "assumed": True}
             if r == "skipped":
                 return {**a, "result": "skipped", "reason": t.get("reason", why)}
+            if t is not None and r == "pending":
+                # 처음 본 화면에서도 아직 못 눌러 봤다. 지도가 한도에 닿아 도중에 끝난 것이다
+                return {**a, "result": "skipped", "reason": why_not_yet, "limit": True}
             return {**a, "result": "skipped", "reason": why}
 
         theirs = {key(a): a for a in tpl.actions if a.get("selector")}

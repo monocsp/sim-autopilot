@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import ast
 import json
+import re
 import sys
 import time
 from pathlib import Path
@@ -264,8 +265,30 @@ def test_goto는_길을_찾아_가고_길이_없으면_앱을_다시_켠다(sim)
     pages, app, fake = sim
     pages.goto(pages.상세)
     assert app.at == "detail" and app.pressed == ["go-list", "row-1"]
+    assert not any(c[0] == "launch" for c in app.calls), "앱이 이미 처음 화면에 있으면 다시 켜지 않고 거기서 간다"
     pages.goto(pages.홈)  # 뒤로 버튼으로 돌아가는 길이 지도에 있다
-    assert app.at == "home" and ("launch", UDID, "dev.fake.app") in app.calls
+    assert app.at == "home" and app.pressed[2:] == ["BackButton", "BackButton"]
+
+
+def test_goto는_지금_화면을_알아볼_수_없으면_앱을_다시_켠다(sim):
+    pages, app, fake = sim
+    app.elements = [el("모르는 화면", type="Heading")]
+    assert pages.whereami() is None
+    pages.goto(pages.목록)
+    assert app.at == "list" and ("launch", UDID, "dev.fake.app") in app.calls
+    with pytest.raises(pages.SimError, match="relaunch=False를 빼면"):
+        app.elements = [el("모르는 화면", type="Heading")]
+        pages.goto(pages.홈, relaunch=False)
+
+
+def test_확인_없는_tap도_위험한_버튼의_자리는_누르지_않는다(sim):
+    pages, app, fake = sim
+    x, y = pages.홈.전체_삭제.point
+    with pytest.raises(pages.SimError, match="force=True"):
+        pages.tap(x, y)
+    assert "tap" not in fake.sent and "wipe" not in app.pressed
+    pages.tap(x, y, force=True)
+    assert app.pressed == ["wipe"]
 
 
 def test_같은_이름의_버튼은_좌표로_골라_누른다(sim):
@@ -571,7 +594,7 @@ def test_script_py는_좌표와_되풀이_조건을_적는다():
     for line in ("    launch()", "    tap(150, 70, id='go-list')", "    scroll_to(max=10, label='항목 9')",
                  "    tap(200, 400)", "    type_text('홍길동')", "    swipe(200, 560, 200, 240, 0.3)",
                  "    expect_text(equals='1', timeout=3, id='count')", "    shot('끝')",
-                 "    return visible(id='goal')", "default=20, help='횟수 한도'", "default=5, help='시간 한도(분)'",
+                 "    return visible(id='goal')", "default=20, help='횟수 한도 (기본 %(default)s)'", "default=5, help='시간 한도(분)'",
                  "default=1.5,", "default=True, help='실패해도"):
         assert line in code, line
     assert "        tap_on(timeout=2, label='확인, 계속')" in code, "좌표를 못 잰 선택 스텝은 요소를 찾아 누른다"
@@ -625,6 +648,40 @@ def test_만든_이름은_실행기의_이름과_겹치지_않는다():
     for name in ("STAMP", "XY", "NotThere", "tap_on"):
         assert locate.ident(name) == name + "_"
     assert locate.ident("ｉｆ") == "if_" and locate.ident("ｆｏｏ") == "foo", "전각 글자는 파이썬이 같은 이름으로 본다"
+
+
+STAGE_DOCS = ("launch", "capture", "locate", "coords", "pages", "automate", "script", "loop")
+SKILLS = AUTO.parents[2] / "skills"
+AGENTS = AUTO.parents[2] / "agents"
+
+
+def stage_text(name):
+    return (SKILLS / f"simap-{name}" / "SKILL.md").read_text(encoding="utf-8") + (AGENTS / f"simap-{name}.md").read_text(encoding="utf-8")
+
+
+@pytest.mark.parametrize("name", STAGE_DOCS)
+def test_단계_문서는_다른_단계와_순서를_말하지_않는다(name):
+    text = stage_text(name)
+    assert not re.search(r"\d\s*단계|다음 단계|앞 단계|단계별|여덟", text), "몇 번째인지, 앞뒤에 무엇이 있는지 적지 않는다"
+    for other in STAGE_DOCS:
+        if other != name:
+            assert f"simap-{other}" not in text and f"auto {other}" not in text, f"{other}의 일을 알지 못해야 한다"
+    assert not re.search(r"simap-auto(?!mate)", text), "순서를 적은 문서를 가리키지 않는다"
+
+
+@pytest.mark.parametrize("name", STAGE_DOCS[:5])
+def test_사전_작업_문서는_나중에_무엇에_쓰이는지_말하지_않는다(name):
+    text = stage_text(name)
+    for word in ("자동화", "스크립트", "되풀이", "루프", "플로우", "loop(", "회차"):
+        assert word not in text, f"‘{word}’: 켜기부터 화면별 코드까지는 쓰임새를 몰라야 한다"
+
+
+def test_단계_명령은_다음에_돌릴_명령을_알려_주지_않는다(auto):
+    auto("auto", "all", "--app", "dev.fake.app", "--yes")
+    for action in ("launch", "locate", "coords", "pages"):
+        r = auto("auto", action, "--app", "dev.fake.app")
+        assert r.code == 0 and "다음:" not in r.out and "simap auto" not in r.out, action
+    assert "next" in out_json(auto("--json", "auto", "status")), "순서는 status만 안다"
 
 
 # 단계 사이의 의존 -------------------------------------------------------------
@@ -715,7 +772,7 @@ def test_auto_script의_reuse는_기기를_건드리지_않고_조건만_바꾼�
     auto.app.pressed.clear()
     doc = out_json(auto("--json", "auto", "script", "담기", "--times", "9", "--reuse"))
     assert doc["ok"] is True and doc["measured"] is False and auto.app.pressed == []
-    assert "default=9, help='횟수 한도'" in Path(doc["script"]).read_text(encoding="utf-8")
+    assert "default=9, help='횟수 한도 (기본 %(default)s)'" in Path(doc["script"]).read_text(encoding="utf-8")
     save_flow(auto, extra=[{"do": "sleep", "seconds": 1}])
     assert "바뀌었습니다" in out_json(auto("--json", "auto", "script", "담기", "--times", "9", "--reuse"))["error"]
 

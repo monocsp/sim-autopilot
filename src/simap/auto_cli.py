@@ -321,6 +321,19 @@ def stage_run(ws, script: Path, extra: list[str], *, backend=None, on_line=None,
             "shots": str(script.parent / "shots")}
 
 
+def busy() -> list[str]:
+    """지금 기기를 잡고 있는 실행들의 이름(탐색, 루프, 스크립트)."""
+    out = []
+    for p in loopmod.LOCKS_DIR.glob("*.lock"):
+        try:
+            info = json.loads(p.read_text(encoding="utf-8"))
+            os.kill(int(info["pid"]), 0)
+        except (OSError, ValueError, KeyError, TypeError):
+            continue
+        out.append(str(info.get("owner") or "다른 실행"))
+    return out
+
+
 def running(ws, app: str | None = None) -> list[dict]:
     """지금 돌고 있는 스크립트들 [{name, app, pid}]."""
     out = []
@@ -362,7 +375,7 @@ def status(ws, app: str) -> dict:
             continue
     runs = sorted((out / "runs").glob("*.log")) if (out / "runs").exists() else []
     have = {
-        "launch": (out / "launch.json").exists(), "capture": map_file.exists(),
+        "launch": (out / "launch.json").exists() or map_file.exists(), "capture": map_file.exists(),
         "locate": (out / "coords.json").exists(), "coords": (out / "coords.py").exists(),
         "pages": (out / "pages.py").exists(), "automate": bool(flows), "script": bool(scripts), "run": bool(runs),
     }
@@ -385,7 +398,8 @@ def status(ws, app: str) -> dict:
     # 켜기 기록은 뒤 단계가 읽지 않는다. 지도가 이미 있으면 다시 켜라고 하지 않는다
     todo = next((s for s in stages if (not s["done"] or s["stale"]) and not (s["stage"] == "launch" and have["capture"])), None)
     return {"app": app, "dir": str(out), "stages": stages, "next": todo["how"] if todo else None,
-            "flows": flows, "scripts": scripts, "running": running(ws, app), "runs": [str(p) for p in runs[-5:]]}
+            "flows": flows, "scripts": scripts, "running": running(ws, app), "busy": busy(),
+            "runs": [str(p) for p in runs[-5:]]}
 
 
 # 명령 -----------------------------------------------------------------------
@@ -399,7 +413,6 @@ def cmd_auto(args, ws, backend):
         _result(**doc)
         print(f"{doc['device']['name']}에서 {args.app}을(를) 켰습니다. 화면 {doc['size'][0]:g} × {doc['size'][1]:g} pt, "
               f"요소 {doc['elements']}개")
-        print(f"다음: simap auto capture --app {args.app} --yes")
         return 0
     if action == "capture":
         from . import explore
@@ -407,8 +420,6 @@ def cmd_auto(args, ws, backend):
         map_file = explore.map_dir(ws, args.app) / "map.json"
         before = map_file.stat().st_mtime_ns if map_file.exists() else None
         code = cmd_explore(args, ws, backend)
-        if (map_file.stat().st_mtime_ns if map_file.exists() else None) != before:
-            print(f"다음: simap auto locate --app {args.app}")
         return code
     if action == "script":
         info = stage_script(ws, backend, args)
@@ -438,6 +449,8 @@ def cmd_auto(args, ws, backend):
             print(f"  {s['n']}. {s['title']:<8} {mark}" + ("" if s["done"] and not s["stale"] else f"   → {s['how']}"))
         if info["scripts"]:
             print(f"스크립트: {', '.join(info['scripts'])}")
+        if info["busy"]:
+            print(f"지금 기기를 쓰는 중: {', '.join(info['busy'])} (끝난 뒤에 다음 단계를 돌리세요)")
         return 0
     if action == "locate":
         doc, path = stage_locate(ws, app)
@@ -449,18 +462,18 @@ def cmd_auto(args, ws, backend):
               f"위험해서 누르지 않은 것 {st['danger']}개)")
         if not doc["complete"]:
             print("지도가 도중에 끝난 것이라 빠진 화면이 있을 수 있습니다 (simap map show --brief)")
-        print(f"{path}\n다음: simap auto coords --app {app}")
+        print(path)
         return 0
     if action == "coords":
         path = stage_coords(ws, app)
         _result(app=app, coords_py=str(path))
-        print(f"만들었습니다: {path}\n다음: simap auto pages --app {app}")
+        print(f"만들었습니다: {path}")
         return 0
     if action == "pages":
         pages, runtime = stage_pages(ws, app)
         _result(app=app, pages_py=str(pages), runtime=str(runtime))
         print(f"만들었습니다: {pages}, {runtime}")
-        print("화면에서 순서를 짜려면 simap ui, 바로 코드로 쓰려면 그 폴더에서 `from pages import *`")
+        print("쓰는 법: 그 폴더에서 `from pages import *`")
         return 0
     if action == "all":
         from . import explore
@@ -485,6 +498,8 @@ def cmd_auto(args, ws, backend):
 
 def add_parser(add, add_explore_options, add_rule_options):
     sp = add("auto", cmd_auto, "앱을 좌표 코드로 자동화: 켜기 → 화면 찍기 → 좌표 → 코드 → 스크립트 → 되풀이")
+    sp.epilog = ("6단계(순서 짜기)는 명령이 따로 없습니다. simap ui의 화면에서 누르며 만들거나, 플로우 파일을 써서 "
+                 "simap flow add로 저장합니다.")
     sub = sp.add_subparsers(dest="action", metavar="단계", required=True)
 
     def stage(name, text, app_required=False):
