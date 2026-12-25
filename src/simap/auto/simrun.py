@@ -421,6 +421,21 @@ def _reachable(els: list[dict], found: list[dict], *, room: bool = False) -> lis
     return out
 
 
+def _risky_at(x: float, y: float):
+    """(x, y)가 위험할 수 있는 버튼의 자리면 그 Button. 적어 둔 좌표 근처이거나, 지금 화면에 보이는 그 요소의 안이다."""
+    risky = [b for page in _pages().values() for b in page.buttons().values() if b.danger]
+    if not risky:
+        return None
+    now = elements() if any(b.sel for b in risky) else []
+    for b in risky:
+        if True:
+            if abs(b.point[0] - x) <= 22 and abs(b.point[1] - y) <= 22 and not b.swipes:
+                return b
+            if b.sel and any(_inside(el, x, y) for el in find(now, **dict(b.sel))):
+                return b
+    return None
+
+
 def tap(x: float, y: float, *, timeout: float | None = None, hold: float | None = None,
         follow: bool | None = None, force: bool = False, **sel) -> tuple[float, float]:
     """좌표 (x, y)를 누른다. 실제로 누른 좌표를 돌려준다.
@@ -431,8 +446,7 @@ def tap(x: float, y: float, *, timeout: float | None = None, hold: float | None 
     """
     if not sel:
         _screen_size()  # 확인할 요소가 없어도, 좌표를 잰 화면 크기와 같은지는 본다
-        risky = next((b for page in _pages().values() for b in page.buttons().values()
-                      if b.danger and b.point == (x, y)), None)
+        risky = _risky_at(x, y)
         if risky is not None and not force:
             raise SimError(f"({x:g}, {y:g})은(는) 위험할 수 있는 버튼 {risky!r}의 자리라 누르지 않았습니다. "
                            f"정말 누르려면 press({risky!r}, force=True)")
@@ -629,6 +643,7 @@ def whereami():
         except NotThere:
             pass
     _state["page"] = hits[0] if len(hits) == 1 else None
+    _state["maybe"] = hits if len(hits) > 1 else []  # 표시가 같은 화면이 여럿이라 하나로 못 정했다
     return _state["page"]
 
 
@@ -721,7 +736,8 @@ def scroll_to(max: int = 10, **sel) -> dict:
         if el is not None:
             return el
         if n == max:
-            raise NotThere(f"{max}번 내렸지만 {_describe(sel)} 요소가 보이지 않습니다")
+            raise NotThere(f"{max}번 내렸지만 {_describe(sel)} 요소가 보이지 않습니다. 끝까지 내리지 못해 위쪽은 "
+                           "찾아보지 않았습니다. 위에 있을 수 있으면 scroll_up() 뒤에 다시 찾으세요")
         before = key(now)
         scroll_down(1)
         now = elements()
@@ -781,6 +797,12 @@ def goto(page, *, relaunch: bool | None = None, assumed: bool = False):
     here = _state["page"]
     if here is None and not relaunch:
         here = whereami()  # 새로 돌린 스크립트여도, 앱이 이미 어느 화면에 있으면 거기서 이어 간다
+        if here is None:  # 표시가 같은 화면이 여럿이면, 그 가운데 길이 있는 화면에 있는 것으로 본다
+            if page in _state.get("maybe", []):
+                _state["page"] = page
+                return page
+            here = _state["page"] = next((m for m in _state.get("maybe", [])
+                                          if _route(m, page, assumed) is not None), None)
     if here is not None and not relaunch:
         try:
             at(here, 2.0)  # 기억하는 화면에 정말 있는지 본다. 사람이 만졌거나 tap()으로 옮겨 갔을 수 있다
@@ -799,6 +821,7 @@ def goto(page, *, relaunch: bool | None = None, assumed: bool = False):
         if path is None:
             raise SimError(f"‘{page.title}’까지 가는 길이 지도에 없습니다" + ("" if assumed else
                            ". 미루어 적은 길까지 쓰려면 goto(화면, assumed=True)"))
+        log(f"  지금 화면에서 ‘{page.title}’까지 가는 길을 몰라 앱을 다시 켭니다")
         launch()
         at(start)
     for b in path:
@@ -838,8 +861,8 @@ def _device_lock() -> str | None:
                 except PermissionError:
                     alive = True
             if alive:
-                raise SimError(f"이 기기에는 이미 실행 중인 것이 있습니다: '{info.get('owner', '다른 실행')}'. "
-                               "끝나기를 기다리거나 먼저 멈추세요")
+                raise SimError(f"이 기기에는 이미 실행 중인 것이 있습니다: '{info.get('owner', '다른 실행')}' (pid {pid}). "
+                               f"끝나기를 기다리거나 먼저 멈추세요(직접 돌린 스크립트는 kill -INT {pid})")
             try:
                 os.unlink(path)  # 죽은 프로세스가 남긴 잠금
             except OSError:
@@ -851,6 +874,34 @@ def _device_lock() -> str | None:
             json.dump({"pid": os.getpid(), "owner": f"{os.path.basename(sys.argv[0]) or '스크립트'} (직접 실행)"}, f)
         return path
     return None
+
+
+def _pid_file() -> str | None:
+    """직접 돌린 스크립트도 simap auto stop이 찾을 수 있게 pid를 적어 둔다. 이미 있으면(simap이 돌렸으면) 두지 않는다."""
+    script = os.path.abspath(sys.argv[0] or "")
+    if not script.endswith(".py") or not os.path.isfile(script):
+        return None
+    folder = os.path.join(os.path.dirname(script), "runs")
+    path = os.path.join(folder, "." + os.path.basename(script)[:-3] + ".pid")
+    try:
+        os.makedirs(folder, exist_ok=True)
+        fd = os.open(path, os.O_CREAT | os.O_EXCL | os.O_WRONLY)
+    except FileExistsError:
+        try:
+            with open(path, encoding="utf-8") as f:
+                os.kill(int(f.read()), 0)
+            return None  # 살아 있는 다른 실행(또는 우리를 돌린 simap)이 적은 것
+        except (OSError, ValueError):
+            pass
+        try:
+            fd = os.open(path, os.O_CREAT | os.O_TRUNC | os.O_WRONLY)
+        except OSError:
+            return None
+    except OSError:
+        return None
+    with os.fdopen(fd, "w") as f:
+        f.write(str(os.getpid()))
+    return path
 
 
 def loop(once, *, until=None, times: int | None = None, minutes: float | None = None, pause: float = 0.0,
@@ -879,8 +930,10 @@ def loop(once, *, until=None, times: int | None = None, minutes: float | None = 
 
     try:
         old = signal.signal(signal.SIGINT, interrupt)
+        old_term = signal.signal(signal.SIGTERM, interrupt)  # kill로 멈춰도 끝 줄을 남긴다
     except ValueError:  # 주 스레드가 아니다
-        old = None
+        old = old_term = None
+    pid_file = _pid_file()
     lock = None
     try:
         takes_n = any(p.kind in (p.POSITIONAL_ONLY, p.POSITIONAL_OR_KEYWORD, p.VAR_POSITIONAL)
@@ -952,8 +1005,14 @@ def loop(once, *, until=None, times: int | None = None, minutes: float | None = 
                 os.unlink(lock)
             except OSError:
                 pass
+        if pid_file:
+            try:
+                os.unlink(pid_file)
+            except OSError:
+                pass
         if old is not None:
             signal.signal(signal.SIGINT, old)
+            signal.signal(signal.SIGTERM, old_term)
 
 
 if __name__ == "__main__":

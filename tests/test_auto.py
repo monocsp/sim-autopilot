@@ -240,9 +240,9 @@ def test_tap은_자리가_바뀐_요소를_따라가고_strict면_실패한다(s
 def test_조건_없는_tap은_좌표만_누른다(sim):
     pages, app, fake = sim
     pages.tap(150, 70)
-    assert fake.sent == ["describe-ui", "tap"] and app.at == "list", "화면 크기는 처음 한 번 읽는다"
+    assert fake.sent == ["describe-ui", "describe-ui", "tap"] and app.at == "list", "화면 크기, 그리고 위험한 버튼의 자리인지"
     pages.tap(10, 700)
-    assert fake.sent == ["describe-ui", "tap", "tap"]
+    assert fake.sent == ["describe-ui", "describe-ui", "tap", "describe-ui", "tap"], "누를 때마다 위험한 버튼의 자리인지 본다"
 
 
 def test_press는_도착을_확인하고_지금_화면을_기억한다(sim):
@@ -874,3 +874,25 @@ def test_auto_stop은_도는_스크립트를_멈추고_끝_줄을_남긴다(auto
     assert got["status"] == "stopped" and "중단했습니다" in got["last"] and got["iterations"] >= 1
     assert auto_cli.running(auto.ws) == []
     assert "돌고 있는 스크립트가 없습니다" in out_json(auto("--json", "auto", "stop"))["error"]
+
+
+def test_조건_없는_tap은_위험한_버튼의_근처와_지금_보이는_자리도_누르지_않는다(sim, monkeypatch):
+    """적어 둔 좌표와 소수점만 달라도, 버튼이 옮겨 가 있어도 위험한 버튼은 force 없이 눌리지 않는다."""
+    import simrun
+    risky = simrun.Button((201, 793.8), danger=True, id="wipe")
+    risky.name = "전체_삭제"
+    page = type("P", (), {"title": "설정", "anchor": {}, "start": False, "buttons": classmethod(lambda c: {"전체_삭제": risky})})
+    risky.page = page
+    monkeypatch.setattr(simrun, "_pages", lambda: {"S": page})
+    monkeypatch.setattr(simrun, "_screen_size", lambda: (402, 874))
+    sent = []
+    monkeypatch.setattr(simrun, "_send_tap", lambda x, y, hold=None, what="": sent.append((x, y)))
+    monkeypatch.setattr(simrun, "elements", lambda: [{"type": "Button", "id": "wipe", "label": "전체 삭제", "x": 100, "y": 300, "w": 200, "h": 44,
+                                "enabled": True, "value": ""}])
+    for x, y in ((201, 794), (201, 793.833), (150, 320)):
+        with pytest.raises(simrun.SimError, match="위험할 수 있는"):
+            simrun.tap(x, y)
+    assert sent == []
+    simrun.tap(30, 30)
+    simrun.tap(150, 320, force=True)
+    assert sent == [(30, 30), (150, 320)]
