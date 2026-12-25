@@ -13,11 +13,15 @@ description: coords.json의 좌표를 파이썬 값(coords.py)으로 적는다. 
 ```
 simap --json --dir 작업폴더 auto coords --app 번들ID
 python3 -c "import sys; sys.path.insert(0, '작업폴더/auto/번들ID'); import coords; print(coords.SIZE, len(coords.PAGES))"
+python3 -c "import json; print(len(json.load(open('작업폴더/auto/번들ID/coords.json'))['screens']))"
+grep -c '^import\|^from' 작업폴더/auto/번들ID/coords.py      # 0이어야 한다
 ```
+`coords.PAGES`는 화면 ID(`S1`…)에서 클래스로 가는 dict다. 클래스와 버튼의 이름은 화면의 글자를 그대로 쓴 것이라 한글일 수 있다.
 
 ## 끝났다고 보는 기준
 
-`coords.py`가 다른 것을 불러오지 않고 import된다. `PAGES`의 화면 수가 coords.json과 같다.
+`coords.py`가 다른 것을 불러오지 않고(import 줄이 0개) import된다. `len(coords.PAGES)`가 coords.json의 `screens` 길이와 같다.
+coords.json의 `complete`가 false여도 그대로 만든다. 빠진 화면이 있을 수 있다는 것만 보고한다.
 
 ## 조심할 것
 

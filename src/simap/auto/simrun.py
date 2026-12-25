@@ -19,6 +19,7 @@ import inspect
 import json
 import os
 import shutil
+import signal
 import subprocess
 import sys
 import time
@@ -41,6 +42,8 @@ class SimError(Exception):
 
 class NotThere(SimError):
     """기다리던 것이 화면에 없다(요소가 그 자리에 없음, 글자가 다름). 아무것도 누르지 않았다."""
+
+    covered = False  # 있기는 한데 시트나 알림창에 덮여 있어서인지
 
 
 class Finished(Exception):
@@ -125,8 +128,13 @@ def elements() -> list[dict]:
     except ValueError:
         raise SimError("화면을 읽지 못했습니다 (axe describe-ui의 출력이 JSON이 아님)") from None
     out, seen = [], set()
+    layers = _layers(data)
+    _cfg["layers"] = [box for _, box in layers]
 
-    def walk(node):
+    def walk(node, layer=None):
+        for i, (top, _) in enumerate(layers):
+            if node is top:
+                layer = i
         frame = node.get("frame") or {}
         kind = node.get("type") or "Other"
         if kind == "Application":
@@ -139,17 +147,41 @@ def elements() -> list[dict]:
                   "value": None if node.get("AXValue") is None else str(node.get("AXValue")),
                   "x": float(frame.get("x", 0)), "y": float(frame.get("y", 0)),
                   "w": float(frame.get("width", 0)), "h": float(frame.get("height", 0)),
-                  "enabled": bool(node.get("enabled", True))}
+                  "enabled": bool(node.get("enabled", True)), "layer": layer}
             key = tuple(el.values())
             if el["w"] > 0 and el["h"] > 0 and key not in seen:
                 seen.add(key)
                 out.append(el)
         for child in node.get("children") or []:
-            walk(child)
+            walk(child, layer)
 
     for root in data if isinstance(data, list) else [data]:
         walk(root)
     return out
+
+
+def _layers(data) -> list:
+    """앱 화면을 이루는 층들 [(노드, (x, y, w, h))]. 뒤에 나오는 층이 앞의 층 위에 뜬다.
+
+    시트나 알림창은 밑의 화면과 나란한 묶음으로 뒤에 붙는다. 앱 밑에서 처음으로 갈라지는 이름 없는 묶음들을
+    층으로 본다. 구조가 다르면 빈 목록을 돌려주고, 그때는 층으로는 덮임을 판단하지 않는다.
+    """
+    node = (data[0] if isinstance(data, list) and data else data) or {}
+    for _ in range(12):
+        kids = node.get("children") or []
+        if len(kids) == 1:
+            node = kids[0]
+            continue
+        plain = [k for k in kids if (k.get("type") or "Group") in ("Group", "Other", "Window")
+                 and not k.get("AXLabel") and not k.get("AXUniqueId") and k.get("children")]
+        if len(kids) < 2 or len(plain) != len([k for k in kids if k.get("children")]):
+            return []
+        out = []
+        for k in plain:
+            f = k.get("frame") or {}
+            out.append((k, (float(f.get("x", 0)), float(f.get("y", 0)), float(f.get("width", 0)), float(f.get("height", 0)))))
+        return out if len(out) >= 2 else []
+    return []
 
 
 def _same_size() -> None:
@@ -325,9 +357,15 @@ COVERS = ("Button", "Link", "CheckBox", "RadioButton", "Switch", "TextField", "S
 def _covered(els: list[dict], el: dict, x: float, y: float) -> bool:
     """(x, y)에서 el 위에 다른 것이 덮여 있는지.
 
-    시트나 알림창이 떠도 밑에 깔린 화면의 요소는 목록에 남는다. 목록에서 뒤에 나오는 것이 위에 그려지므로,
-    el보다 뒤에 나오면서 그 점을 품고 el 안에 들어 있지 않은 것이 있으면 덮인 것이다.
+    시트나 알림창이 떠도 밑에 깔린 화면의 요소는 목록에 남는다. 두 가지로 본다.
+    - el이 속한 층보다 뒤의 층(시트, 알림창)이 그 점을 덮고 있다. 시트의 빈 자리여도 덮인 것이다.
+    - 목록에서 el보다 뒤에 나오는 요소가 그 점을 품고 el 안에 들어 있지 않다.
     """
+    boxes = _cfg.get("layers") or []
+    if el.get("layer") is not None:
+        for bx, by, bw, bh in boxes[el["layer"] + 1:]:
+            if bx <= x <= bx + bw and by <= y <= by + bh:
+                return True
     w, h = _screen_size()
     after = False
     for other in els:
@@ -340,6 +378,22 @@ def _covered(els: list[dict], el: dict, x: float, y: float) -> bool:
     return False
 
 
+def _crowded(els: list[dict], el: dict, x: float, y: float) -> bool:
+    """(x, y)에 el보다 앞에 나오는 다른 요소가 겹쳐 있는지.
+
+    내려서 제목 막대 밑으로 들어간 줄은 막대의 버튼에 가려진다. 막대의 버튼은 목록에서 앞에 나오므로
+    뒤의 것이 덮는지만 봐서는 알 수 없다. el의 안쪽 글자나 그림은 el보다 뒤에 나오니 여기에 걸리지 않는다.
+    """
+    w, h = _screen_size()
+    for other in els:
+        if other is el:
+            return False
+        if _inside(other, x, y) and not _within(el, other) and other["type"] in COVERS \
+                and other["w"] * other["h"] < w * h * 0.4:
+            return True
+    return False
+
+
 def _tab_top(els: list[dict]) -> float | None:
     _, h = _screen_size()
     tabs = [el["y"] for el in els if el["type"] == "RadioButton" and el["y"] > h * 0.75]
@@ -347,7 +401,7 @@ def _tab_top(els: list[dict]) -> float | None:
 
 
 def _reachable(els: list[dict], found: list[dict], *, room: bool = False) -> list[dict]:
-    """가운데가 화면 안에 있고 다른 것에 덮이지 않아 누를 수 있는 것만.
+    """가운데가 화면 안에 있고 다른 것에 덮이거나 겹치지 않아, 잰 좌표가 아닌 자리여도 누를 수 있는 것만.
 
     room은 내려서 들여오는 중일 때: 화면 맨 아래 12%와 탭 막대 자리는 아직 덜 들어온 것으로 본다.
     """
@@ -356,8 +410,10 @@ def _reachable(els: list[dict], found: list[dict], *, room: bool = False) -> lis
     out = []
     for el in _distinct(found):
         cx, cy = _center(el)
-        if not (0 <= cx <= w and 0 <= cy <= h) or _covered(els, el, cx, cy):
+        if not (0 <= cx <= w and 0 <= cy <= h) or _covered(els, el, cx, cy) or _crowded(els, el, cx, cy):
             continue
+        if cy < h * 0.12 and el["y"] < h * 0.06:
+            continue  # 위로 밀려 제목 막대 밑에 걸친 것. 잰 좌표가 아닌 자리로는 누르지 않는다
         if room and (cy > h * 0.88 or (tabs is not None and cy >= tabs)):
             continue
         out.append(el)
@@ -402,8 +458,10 @@ def tap(x: float, y: float, *, timeout: float | None = None, hold: float | None 
                 raise NotThere(f"({x:g}, {y:g}) 자리에 {_describe(sel)} 요소가 없고, 다른 자리에는 {len(spots)}개가 있어 "
                                "어느 것인지 알 수 없습니다. 누르지 않았습니다")
             if hidden:
-                raise NotThere(f"({x:g}, {y:g}) 자리의 {_describe(sel)} 요소가 다른 것(시트나 알림창)에 덮여 있습니다. "
+                err = NotThere(f"({x:g}, {y:g}) 자리의 {_describe(sel)} 요소가 다른 것(시트나 알림창)에 덮여 있습니다. "
                                "누르지 않았습니다")
+                err.covered = True
+                raise err
             raise NotThere(f"({x:g}, {y:g}) 자리에 {_describe(sel)} 요소가 없습니다. 화면이 다르거나 아직 뜨지 않았습니다")
         time.sleep(0.4)
     _send_tap(*at_xy, hold)
@@ -575,6 +633,10 @@ def at(page, timeout: float | None = None) -> None:
         if all(_covered(now, el, *_center(el)) for el in found):
             why["text"] = f"{_describe(page.anchor)} 요소가 다른 것에 덮여 있음"
             return None
+        top = len(_cfg.get("layers") or []) - 1
+        if not getattr(page, "overlay", False) and all((el.get("layer") is not None and el["layer"] < top) for el in found):
+            why["text"] = "그 위에 시트나 알림창이 떠 있음"
+            return None
         return True
 
     try:
@@ -604,9 +666,10 @@ def press(button: Button, *, force: bool = False, timeout: float | None = None):
         scroll_up(-need)
     try:
         tap(*button.point, timeout=2.0 if button.sel else timeout, **button.sel)
-    except NotThere:
-        # 아무것도 누르지 않은 경우만 다시 찾는다. 누르기를 보내다 난 오류는 그대로 올린다
-        if not (button.sel and _cfg["follow"]):
+    except NotThere as e:
+        # 아무것도 누르지 않은 경우만 다시 찾는다. 누르기를 보내다 난 오류는 그대로 올린다.
+        # 덮여 있을 때는 찾으려고 화면을 밀지 않는다(위에 뜬 시트가 밀린다)
+        if e.covered or not (button.sel and _cfg["follow"]):
             raise
         _seek(button)  # 내린 거리가 기억과 달랐다. 맨 위부터 내려가며 찾아 누른다
     if button.to:
@@ -619,7 +682,7 @@ def press(button: Button, *, force: bool = False, timeout: float | None = None):
 
 
 def scroll_to(max: int = 10, **sel) -> dict:
-    """조건에 맞는 요소가 누를 수 있는 자리에 올 때까지 아래로 내린다. 그 요소를 돌려준다.
+    """조건에 맞는 요소가 누를 수 있는 자리에 올 때까지 아래로 내린다(끝까지 가도 없으면 위로도 찾는다). 그 요소를 돌려준다.
 
     조건에 맞는 것이 화면에 둘 이상이면 어느 것인지 알 수 없어 실패한다(nth로 정할 수 있다).
     """
@@ -629,22 +692,32 @@ def scroll_to(max: int = 10, **sel) -> dict:
             raise NotThere(f"{_describe(sel)} 조건에 맞는 요소가 화면에 {len(hits)}개입니다. 하나로 좁히세요")
         return hits[0] if hits else None
 
+    key = lambda els: [(e["id"], e["label"], round(e["y"])) for e in els]  # noqa: E731
     now = elements()
     for n in range(max + 1):
         el = pick(now)
         if el is not None:
             return el
         if n == max:
-            break
-        before = [(e["id"], e["label"], round(e["y"])) for e in now]
+            raise NotThere(f"{max}번 내렸지만 {_describe(sel)} 요소가 보이지 않습니다")
+        before = key(now)
         scroll_down(1)
         now = elements()
-        if before == [(e["id"], e["label"], round(e["y"])) for e in now]:
+        if before == key(now):
             el = pick(now, at_end=True)  # 끝까지 내려왔다. 탭 막대 위에 보이면 그것으로 충분하다
             if el is not None:
                 return el
-            raise NotThere(f"끝까지 내렸지만 {_describe(sel)} 요소가 없습니다")
-    raise NotThere(f"{max}번 내렸지만 {_describe(sel)} 요소가 보이지 않습니다")
+            break
+    for _ in range(max):  # 이미 지나쳐 내려와 있었을 수 있다. 위로 올라가며 한 번 더 찾는다
+        before = key(now)
+        scroll_up(1)
+        now = elements()
+        el = pick(now)
+        if el is not None:
+            return el
+        if before == key(now):
+            break
+    raise NotThere(f"끝까지 내리고 다시 올려 봤지만 {_describe(sel)} 요소가 없습니다")
 
 
 def _seek(button: Button) -> None:
@@ -709,6 +782,51 @@ def goto(page, *, relaunch: bool | None = None, assumed: bool = False):
 
 # 되풀이 ---------------------------------------------------------------------
 
+def _device_lock() -> str | None:
+    """한 기기에서 실행 하나만 돌게 잡는다(simap과 같은 잠금 파일). 잡았으면 그 파일의 경로.
+
+    simap auto run이 돌린 것이면 simap이 이미 잡고 있으니 다시 잡지 않는다.
+    """
+    folder = os.path.join(os.path.expanduser("~"), ".simap", "locks")
+    path = os.path.join(folder, f"{_udid()}.lock")
+    for _ in range(2):
+        try:
+            os.makedirs(folder, exist_ok=True)
+            fd = os.open(path, os.O_CREAT | os.O_EXCL | os.O_WRONLY)
+        except FileExistsError:
+            try:
+                with open(path, encoding="utf-8") as f:
+                    info = json.load(f)
+                pid = int(info.get("pid") or 0)
+            except (OSError, ValueError, TypeError):
+                info, pid = {}, 0
+            if pid == os.getppid():
+                return None
+            alive = False
+            if pid:
+                try:
+                    os.kill(pid, 0)
+                    alive = True
+                except ProcessLookupError:
+                    pass
+                except PermissionError:
+                    alive = True
+            if alive:
+                raise SimError(f"이 기기에는 이미 실행 중인 것이 있습니다: '{info.get('owner', '다른 실행')}'. "
+                               "끝나기를 기다리거나 먼저 멈추세요")
+            try:
+                os.unlink(path)  # 죽은 프로세스가 남긴 잠금
+            except OSError:
+                pass
+            continue
+        except OSError:
+            return None  # 잠금을 둘 곳이 없으면 잠금 없이 돈다
+        with os.fdopen(fd, "w") as f:
+            json.dump({"pid": os.getpid(), "owner": f"{os.path.basename(sys.argv[0]) or '스크립트'} (직접 실행)"}, f)
+        return path
+    return None
+
+
 def loop(once, *, until=None, times: int | None = None, minutes: float | None = None, pause: float = 0.0,
          keep_going: bool = False, before=None, goal: bool = False) -> int:
     """once()를 끝나는 조건까지 되풀이한다. 종료 코드를 돌려준다(0 완료, 1 실패, 3 조건을 못 채움, 130 중단).
@@ -724,7 +842,20 @@ def loop(once, *, until=None, times: int | None = None, minutes: float | None = 
     if until is None and times is None and minutes is None:
         raise SimError("끝나는 조건이 없습니다. until, times, minutes 가운데 하나는 주세요")
     started = time.monotonic()
+    stamp = time.strftime("%m%d-%H%M%S")  # 실패 화면의 이름에 붙인다. 다음 실행이 덮어쓰지 않게
     ok = failed = n = 0
+    held = {"on": False}
+
+    def interrupt(signum, frame):
+        if not held["on"]:  # 멈춤 신호가 겹쳐 와도 마무리(끝 줄 적기)는 한 번만 끊긴다
+            held["on"] = True
+            raise KeyboardInterrupt
+
+    try:
+        old = signal.signal(signal.SIGINT, interrupt)
+    except ValueError:  # 주 스레드가 아니다
+        old = None
+    lock = None
     try:
         takes_n = any(p.kind in (p.POSITIONAL_ONLY, p.POSITIONAL_OR_KEYWORD, p.VAR_POSITIONAL)
                       for p in inspect.signature(once).parameters.values())
@@ -743,6 +874,7 @@ def loop(once, *, until=None, times: int | None = None, minutes: float | None = 
         return finish(FAILED if failed else DONE, reached)
 
     try:
+        lock = _device_lock()
         if before:
             before()
         rested = 0
@@ -777,15 +909,25 @@ def loop(once, *, until=None, times: int | None = None, minutes: float | None = 
                 failed += 1
                 log(f"{n}회차 실패: {e}")
                 try:
-                    log(f"  실패한 화면: {shot('fail')}")
+                    log(f"  실패한 화면: {shot('fail-' + stamp)}")
                 except SimError:
                     pass
                 if not keep_going:
                     return finish(FAILED, "실패해서 멈췄습니다")
     except KeyboardInterrupt:
         return finish(STOPPED, "중단했습니다")
+    except SimError as e:
+        log(f"시작하지 못했습니다: {e}")
+        return FAILED
     finally:
         _cfg["tag"] = ""
+        if lock:
+            try:
+                os.unlink(lock)
+            except OSError:
+                pass
+        if old is not None:
+            signal.signal(signal.SIGINT, old)
 
 
 if __name__ == "__main__":

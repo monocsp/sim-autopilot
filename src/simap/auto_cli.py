@@ -6,8 +6,10 @@
 from __future__ import annotations
 
 import json
+import os
 import re
 import shutil
+import signal
 import subprocess
 import sys
 import time
@@ -212,7 +214,10 @@ def make_script(ws, backend, flow, loop, *, name: str | None = None, device_spec
     target = out / f"{name}.py"
     if reuse:
         # 지난번에 잰 좌표로 조건만 바꿔 다시 적는다. 기기를 건드리지 않는다
-        old = _read_json(out / f"{name}.trace.json", f"simap auto script {flow.name} (--reuse 없이)")
+        trace = out / f"{name}.trace.json"
+        if not trace.exists():
+            trace = out / f"{flow.name}.trace.json"  # --name으로 새 이름을 줬으면 플로우 이름으로 잰 것을 쓴다
+        old = _read_json(trace, f"simap auto script {flow.name} (--reuse 없이)")
         want = [{k: v for k, v in s.items()} for s in flow.steps]
         had = [{k: v for k, v in s.items() if k not in ("label", "point", "swipe")} for s in old.get("steps", [])]
         if want != had:
@@ -250,7 +255,7 @@ def find_script(ws, name: str, app: str | None) -> Path:
     if len(hits) == 1:
         return hits[0]
     if not hits:
-        have = sorted(p.stem for p in auto_root(ws).glob("*/*.py") if p.stem not in ("coords", "pages", "simrun"))
+        have = sorted(p.name[:-len(".trace.json")] for p in auto_root(ws).glob("*/*.trace.json"))
         raise SimapError(f"'{name}' 스크립트가 없습니다. 있는 스크립트: {', '.join(have) or '없음'} "
                          "(만들기: simap auto script 플로우이름 --times N)")
     raise SimapError(f"'{name}' 스크립트가 여러 앱에 있습니다. --app으로 고르세요: {', '.join(p.parent.name for p in hits)}")
@@ -273,6 +278,7 @@ def stage_run(ws, script: Path, extra: list[str], *, backend=None, on_line=None,
     runs = script.parent / "runs"
     runs.mkdir(parents=True, exist_ok=True)
     log = runs / f"{script.stem}-{time.strftime('%Y%m%d-%H%M%S')}.log"
+    pid_file = runs / f".{script.stem}.pid"
     started = time.time()
     lines: list[str] = []
     try:
@@ -281,31 +287,62 @@ def stage_run(ws, script: Path, extra: list[str], *, backend=None, on_line=None,
                                     stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
             if stop is not None:
                 stop["proc"] = proc
-            try:
+            pid_file.write_text(str(proc.pid), encoding="utf-8")
+
+            def drain():
                 for line in proc.stdout:
                     f.write(line)
                     f.flush()
                     lines.append(line.rstrip("\n"))
                     if on_line:
                         on_line(lines[-1])
+
+            try:
+                drain()
                 code = proc.wait()
             except KeyboardInterrupt:
-                # 터미널의 Ctrl-C는 스크립트에도 이미 갔다. 스스로 마무리할 틈을 주고, 안 끝나면 그때 보낸다
-                try:
-                    code = proc.wait(5)
-                except subprocess.TimeoutExpired:
-                    proc.send_signal(2)
-                    code = proc.wait()
+                # 스크립트는 멈춤 신호가 겹쳐 와도 한 번만 받으니 바로 보낸다. 끝 줄까지 마저 읽는다
+                proc.send_signal(signal.SIGINT)
+                drain()
+                code = proc.wait()
     finally:
+        pid_file.unlink(missing_ok=True)
         if lock is not None:
             lock.release()
     if code == -2:
         code = 130
     status, text = EXIT_TEXT.get(code, ("failed", f"종료 코드 {code}"))
+    counts = next((m for m in (re.search(r"(\d+)회 가운데 성공 (\d+), 실패 (\d+)", x) for x in reversed(lines)) if m), None)
+    n, good, bad = (int(v) for v in counts.groups()) if counts else (None, None, None)
     return {"script": str(script), "name": script.stem, "log": str(log), "exit_code": code, "status": status,
+            "iterations": n, "passed": good, "failed": bad,
             "status_text": text, "seconds": round(time.time() - started, 1),
             "last": next((x for x in reversed(lines) if x.strip()), ""), "tail": lines[-15:],
             "shots": str(script.parent / "shots")}
+
+
+def running(ws, app: str | None = None) -> list[dict]:
+    """지금 돌고 있는 스크립트들 [{name, app, pid}]."""
+    out = []
+    for p in auto_root(ws).glob("*/runs/.*.pid"):
+        try:
+            pid = int(p.read_text(encoding="utf-8"))
+            os.kill(pid, 0)
+        except (OSError, ValueError):
+            continue
+        if not app or p.parent.parent.name == app:
+            out.append({"name": p.name[1:-len(".pid")], "app": p.parent.parent.name, "pid": pid})
+    return out
+
+
+def stop_script(ws, name: str | None, app: str | None) -> list[dict]:
+    """도는 스크립트에 멈춤 신호를 보낸다. 지금 하던 누르기까지만 하고 끝 줄을 남기고 멈춘다."""
+    found = [r for r in running(ws, app) if not name or r["name"] == name]
+    if not found:
+        raise SimapError("돌고 있는 스크립트가 없습니다" if not name else f"'{name}' 스크립트는 돌고 있지 않습니다")
+    for r in found:
+        os.kill(r["pid"], signal.SIGINT)
+    return found
 
 
 # 상태 -----------------------------------------------------------------------
@@ -315,7 +352,7 @@ def status(ws, app: str) -> dict:
 
     out = workdir(ws, app)
     map_file = explore.map_dir(ws, app) / "map.json"
-    scripts = sorted(p.stem for p in out.glob("*.py") if p.stem not in ("coords", "pages", "simrun"))
+    scripts = sorted(p.stem for p in out.glob("*.py") if (out / f"{p.stem}.trace.json").exists())
     flows = []
     for name in ws.flow_names():
         try:
@@ -348,7 +385,7 @@ def status(ws, app: str) -> dict:
     # 켜기 기록은 뒤 단계가 읽지 않는다. 지도가 이미 있으면 다시 켜라고 하지 않는다
     todo = next((s for s in stages if (not s["done"] or s["stale"]) and not (s["stage"] == "launch" and have["capture"])), None)
     return {"app": app, "dir": str(out), "stages": stages, "next": todo["how"] if todo else None,
-            "flows": flows, "scripts": scripts, "runs": [str(p) for p in runs[-5:]]}
+            "flows": flows, "scripts": scripts, "running": running(ws, app), "runs": [str(p) for p in runs[-5:]]}
 
 
 # 명령 -----------------------------------------------------------------------
@@ -384,7 +421,12 @@ def cmd_auto(args, ws, backend):
         info = stage_run(ws, find_script(ws, args.name, args.app), args.extra or [], backend=backend, on_line=show)
         _result(**info)
         print(f"{info['status_text']} · 기록: {info['log']}")
-        return 0 if info["exit_code"] == 0 else (130 if info["exit_code"] == 130 else 1)
+        return info["exit_code"] if info["exit_code"] in (0, 3, 130) else 1
+    if action == "stop":
+        stopped = stop_script(ws, args.name, args.app)
+        _result(stopped=stopped)
+        print("멈추라고 했습니다: " + ", ".join(r["name"] for r in stopped))
+        return 0
 
     app = pick_app(ws, args.app)
     if action == "status":
@@ -467,5 +509,7 @@ def add_parser(add, add_explore_options, add_rule_options):
     p = stage("run", "8. 스크립트를 끝나는 조건까지 돌린다")
     p.add_argument("name", metavar="스크립트", help="스크립트 이름이나 .py 경로")
     p.add_argument("extra", nargs="*", metavar="옵션", help="스크립트에 넘길 옵션 (-- 뒤에. 예: -- --times 3)")
+    p = stage("stop", "돌고 있는 스크립트를 멈춘다")
+    p.add_argument("name", nargs="?", metavar="스크립트", help="생략하면 돌고 있는 것 모두")
     stage("status", "어느 단계까지 했는지와 다음 할 일")
     add_explore_options(stage("all", "1~5단계를 차례로 (버튼을 실제로 누름)", app_required=True))
