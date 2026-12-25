@@ -7,7 +7,7 @@ simap은 iOS 시뮬레이터의 앱을 누르고 밀고 입력하는 명령줄 �
 
 - 모든 명령에 `--json`을 붙인다(명령 앞이든 뒤든). stdout에는 JSON 한 줄만 나오고, 표나 진행 글은 나오지 않는다.
   - 성공: `{"ok": true, "exit": 0, ...}` / 실패: `{"ok": false, "exit": 1, "error": "이유"}`
-  - 종료 코드: 0 성공, 1 실패, 2 인자 오류, 130 중단됨.
+  - 종료 코드: 0 성공, 1 실패, 2 인자 오류, 130 중단됨. `auto run`은 한도까지 돌고도 조건을 못 채우면 3.
 - 실패하면 stderr에도 오류가 한 줄 나온다. stdout만 읽어 파싱한다(`2>&1`로 합치지 않는다).
 - `--dir 폴더`로 작업 폴더를 정한다. 플로우는 `폴더/flows/이름.yaml`, 실행 기록은 `폴더/.simap/runs/`에 쌓인다.
 - 묻는 명령은 쓰지 않는다: `simap record`, 옵션 없는 `simap loop add`, `--yes` 없는 `simap explore`.
@@ -170,7 +170,8 @@ simap --json auto coords --app 번들ID      # 4. 좌표를 파이썬 값으로 
 simap --json auto pages --app 번들ID       # 5. 화면별 버튼과 길    → pages.py, simrun.py
                                            # 6. 순서 짜기: 플로우를 저장한다 (4절, 또는 사람이 simap ui)
 simap --json auto script 플로우이름 --until-visible id=goal --times 50   # 7. 좌표를 재서 → 플로우이름.py
-simap --json auto run 플로우이름           # 8. 끝나는 조건까지 되풀이
+simap --json auto run 플로우이름           # 8. 끝나는 조건까지 되풀이 (iterations, passed, failed)
+simap --json auto stop [스크립트이름]      # 돌고 있는 스크립트 멈추기 (하던 누르기까지만 하고 끝 줄을 남김)
 simap --json auto all --app 번들ID --yes   # 1~5를 한 번에
 ```
 
@@ -189,6 +190,7 @@ simap --json auto all --app 번들ID --yes   # 1~5를 한 번에
 - 누르기 전에 확인하는 것: 그 화면인지(`anchor`), 그 자리에 그 요소가 있는지, 시트나 알림창에 덮이지 않았는지, 화면 크기가 잰 때와
   같은지. 하나라도 아니면 누르지 않고 실패한다. `goto`는 탐색이 실제로 눌러 본 길만 쓴다(`assumed=True`인 길은 `goto(화면, assumed=True)`).
 - 조건만 바꿔 다시 만들 때는 `auto script 이름 --reuse`(기기를 쓰지 않음).
+- `python3 이름.py`로 직접 돌려도 simap과 같은 기기 잠금을 잡는다. 도는 동안 다른 simap 명령은 그 기기를 쓰지 못한다.
 - 단계마다 다른 에이전트에게 맡기려면 저장소의 `skills/simap-auto`와 `agents/simap-*.md`를 쓴다.
 
 ## 막혔을 때

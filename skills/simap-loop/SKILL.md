@@ -6,15 +6,18 @@ description: 만들어 둔 좌표 스크립트를 끝나는 조건까지 돌리�
 # 8단계. 되풀이 실행
 
 - **받는 것**: `작업폴더/auto/번들ID/이름.py`
-- **남기는 것**: `작업폴더/auto/번들ID/runs/이름-시각.log`, `shots/`
+- **남기는 것**: `작업폴더/auto/번들ID/runs/이름-시각.log`, `shots/`(실패한 회차의 화면과 플로우의 스크린샷 스텝이 찍은 것. 없으면 폴더도 안 생긴다)
 
 ## 하는 법
 
 ```
 simap --json --dir 작업폴더 auto run 이름                 # 스크립트의 기본 조건으로
 simap --json --dir 작업폴더 auto run 이름 -- --times 3    # 옵션을 바꿔서
+simap --json --dir 작업폴더 auto stop 이름                # 다른 터미널에서 멈추기. auto status의 running[]에 도는 것이 보인다
 ```
-결과의 `status`: `done`, `exhausted`(한도까지 돌았지만 조건을 못 채움), `failed`, `stopped`. `tail`이 마지막 기록이다.
+명령은 스크립트가 끝날 때까지 돌아오지 않는다. 제한 시간은 스크립트의 시간 한도(`python3 이름.py --help`의 `--minutes`)보다 길게 잡는다.
+결과의 `status`: `done`, `exhausted`(한도까지 돌았지만 조건을 못 채움), `failed`, `stopped`(도중에 멈춤 신호를 받았거나 끝내기 스텝이 멈추라고 함).
+`iterations`·`passed`·`failed`가 돈 회차와 성공·실패 수, `seconds`가 걸린 시간, `log`가 기록 파일, `tail`이 마지막 기록 15줄, `last`가 그 마지막 줄이다. `exit_code`는 스크립트의 종료 코드(0 done, 1 failed, 3 exhausted, 130 stopped)다.
 끝나는 규칙은 simap의 루프와 같다: 화면 조건은 회차를 시작하기 전마다 보고(처음부터 참이면 0회로 done), 화면 조건이나
 끝내기 스텝이 있으면 횟수·시간 한도에 닿은 것은 `exhausted`, 한도만 있으면 한도까지 돈 것이 `done`이다.
 
@@ -25,6 +28,8 @@ simap --json --dir 작업폴더 auto run 이름 -- --times 3    # 옵션을 바�
 ## 조심할 것
 
 실패한 스크립트를 화면을 보지 않고 다시 돌리지 않는다. 누르기는 한 번만 보내지며, 어느 좌표를 눌렀는지는 로그의 `누름 (x, y)` 줄에 회차별로 남는다.
+
+화면 조건이 이미 채워진 상태에서 다시 돌리면 0회로 `done`이 된다. 다시 처음부터 돌리려면 앱의 상태를 먼저 되돌려야 한다.
 
 ## 규칙
 

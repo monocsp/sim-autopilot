@@ -14,15 +14,22 @@ description: 화면별 버튼과 화면 사이의 길을 파이썬 코드(pages.
 simap --json --dir 작업폴더 auto pages --app 번들ID
 cd 작업폴더/auto/번들ID && python3 - <<'PY'
 from pages import *
-goto(PAGES["S3"])            # 앱을 켜고 그 화면까지 간다. 도착을 확인한다
-print(current().title)
+for sid, page in PAGES.items():                      # 어떤 화면이 있는지. 화면 ID는 앱마다 다르다
+    risky = [name for name, b in page.buttons().items() if b.danger]
+    print(sid, page.title, "덮개" if getattr(page, "overlay", False) else "", risky or "")
+try:
+    goto(PAGES["S5"])        # 앱을 켜고 그 화면까지 간다. 도착을 확인한다
+    print(current().title)
+except SimError as e:        # 못 가면 SimError(화면이 다르면 그 하위의 NotThere). 문구를 그대로 보고한다
+    print("못 감:", e)
 PY
 ```
+`auto pages`의 결과: `pages_py`(화면별 코드), `runtime`(실행기 `simrun.py`).
 `press(화면.버튼)`은 좌표를 누르고 가는 화면이 있으면 도착을 확인한다. `goto(화면)`은 길을 찾아 간다.
 
 ## 끝났다고 보는 기준
 
-깊은 화면 두세 곳에 `goto`로 실제로 가진다. 못 간 화면이 있으면 오류 문구와 함께 보고한다.
+처음 화면에서 가장 여러 번 눌러야 닿는 화면 두세 곳(시트나 알림창도 센다)에 `goto`로 실제로 가진다. 못 간 화면이 있으면 오류 문구와 함께 보고한다. 확인이 끝나면 `launch()`로 앱을 처음 화면에 돌려 둔다.
 
 ## 조심할 것
 

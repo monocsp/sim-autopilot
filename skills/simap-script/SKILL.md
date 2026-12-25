@@ -13,14 +13,17 @@ description: 저장된 플로우를 한 번 돌려 좌표를 재고, 되풀이 �
 ```
 simap --json --dir 작업폴더 auto script 이름 --until-visible id=goal --times 50 --max-minutes 10 --pause 1
 ```
-- 끝나는 조건: `--times N`, `--max-minutes M`, `--until-visible 요소`, `--until-gone 요소`, 또는 `--loop 루프이름`.
+- 끝나는 조건: `--times N`, `--max-minutes M`, `--until-visible 요소`, `--until-gone 요소`, 또는 `--loop 루프이름`. 여럿을 주면 어느 하나만 차도 끝난다.
+  요소는 `id=goal`이나 `"label=목표 달성"`처럼 준다(띄어쓰기가 있으면 따옴표). `--pause 초`는 회차 사이에 쉬는 시간이다.
+- 진행 줄(스텝과 잰 좌표)은 stderr로 나온다. stdout에는 JSON 한 줄만 나오고, 둘을 합쳐 받았다면 마지막 줄이 JSON이다.
 - 좌표를 재려고 플로우를 실제로 한 번 돌린다. 그 한 번도 앱의 상태를 바꾼다.
-- 조건만 바꿀 때는 `--reuse`를 붙인다. 다시 돌리지 않고 `이름.trace.json`의 좌표로 다시 적는다.
-- 만든 스크립트는 `python3 이름.py --help`로 옵션을 본다. simap 없이 `simrun.py`와 AXe만으로 돈다.
+- 조건만 바꿀 때는 `--reuse`를 붙인다. 다시 돌리지 않고 `이름.trace.json`의 좌표로 다시 적는다(결과의 `measured`가 false).
+- `simrun.py`는 만들 때마다 지금 버전으로 덮어쓴다.
+- 만든 스크립트는 `python3 이름.py --help`로 옵션을 본다(시간 한도는 스크립트에서 `--minutes`다). simap 없이 `simrun.py`와 AXe만으로 돈다.
 
 ## 끝났다고 보는 기준
 
-`ok`가 true이고 `points`(좌표를 잰 누르기 수)가 한 번 돌 때 실제로 누른 스텝 수와 같다(건너뛴 선택 스텝은 빠진다). 스크립트의 `once()`와 `done()`을 읽어 조건이 맞게 옮겨졌는지 본다.
+`ok`가 true이고 `points`(좌표를 잰 누르기 수)가 플로우의 `tap`·`long_press` 스텝 수와 같다(없어서 건너뛴 선택 스텝만큼은 적을 수 있다). 결과의 `steps`는 전체 스텝 수라 견줄 값이 아니다. 스크립트의 `once()`와 `done()`을 읽어 조건이 맞게 옮겨졌는지 본다.
 
 ## 조심할 것
 

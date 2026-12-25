@@ -5,9 +5,12 @@ from __future__ import annotations
 import ast
 import json
 import sys
+import time
 from pathlib import Path
 
 import pytest
+
+from simap import auto_cli
 
 from fakes import UDID
 from simap import explore, flow as flowmod
@@ -410,6 +413,60 @@ def test_모르는_조건은_아무거나_맞는_대신_오류다(sim):
     assert "tap" not in fake.sent
 
 
+def layered(sim_mod, under, over, box):
+    """밑의 화면(under) 위에 시트(over)가 box 자리에 떠 있는 접근성 트리."""
+    def node(e):
+        return {"type": e.type, "AXUniqueId": e.id, "AXLabel": e.label, "AXValue": e.value, "enabled": e.enabled,
+                "frame": {"x": e.x, "y": e.y, "width": e.w, "height": e.h}}
+
+    def group(frame, kids):
+        return {"type": "Group", "frame": dict(zip(("x", "y", "width", "height"), frame)), "children": kids}
+
+    root = group((0, 0, 400, 800), [group((0, 0, 400, 800), []), group((0, 0, 400, 800), [node(e) for e in under]),
+                                    group(box, [node(e) for e in over])])
+    return json.dumps([{"type": "Application", "frame": root["frame"], "children": [root]}])
+
+
+def test_시트가_덮은_자리는_빈_곳이어도_밑의_요소를_누르지_않는다(sim, monkeypatch):
+    pages, app, fake = sim
+    import simrun as mod
+
+    pages.launch()
+    tree = layered(mod, app.elements, [el("닫기", id="close", y=700)], (0, 60, 400, 740))
+    monkeypatch.setattr(mod, "_run", lambda cmd, **kw: tree if cmd[1] == "describe-ui" else fake(cmd, **kw))
+    with pytest.raises(pages.NotThere, match="덮여 있습니다"):
+        pages.tap(150, 120, id="wipe")  # 시트의 빈 자리 밑에 있는 버튼
+    with pytest.raises(pages.NotThere, match="시트나 알림창이 떠 있음"):
+        pages.press(pages.홈.목록_보기)
+    assert "tap" not in fake.sent and "swipe" not in fake.sent, "덮여 있을 때는 찾으려고 화면을 밀지도 않는다"
+    assert pages.tap(150, 720, id="close") == (150, 720), "시트 안의 것은 누른다"
+
+
+def test_다른_버튼과_겹친_자리로는_따라가_누르지_않는다(sim):
+    pages, app, fake = sim
+    # 내려서 제목 막대 밑으로 들어간 줄: 막대의 버튼(내보내기)이 목록의 앞쪽에 있어도 그 자리를 가린다
+    app.elements = [el("내보내기", id="export", x=150, y=70, w=100, h=34), el("줄 20 더하기", id="row-20", y=60, w=380, h=52)]
+    with pytest.raises(pages.NotThere):
+        pages.tap(300, 600, id="row-20")
+    assert "tap" not in fake.sent
+
+
+def test_scroll_to는_지나쳐_내려와_있으면_위로도_찾는다(sim, monkeypatch):
+    pages, app, fake = sim
+    import simrun as mod
+
+    pos = {"y": 3}  # 화면 위로 세 번만큼 지나가 있다
+    monkeypatch.setattr(mod, "elements", lambda: [
+        {"type": "Button", "id": "row", "label": "줄", "value": None, "x": 0, "y": 300 - 400 * pos["y"], "w": 300, "h": 40,
+         "enabled": True, "layer": None},
+        {"type": "StaticText", "id": "end", "label": f"자리 {pos['y']}", "value": None, "x": 0, "y": 500, "w": 10, "h": 10,
+         "enabled": True, "layer": None}])
+    monkeypatch.setattr(mod, "scroll_down", lambda n=1: pos.update(y=min(4, pos["y"] + 1)))
+    monkeypatch.setattr(mod, "scroll_up", lambda n=1: pos.update(y=max(0, pos["y"] - 1)))
+    mod._cfg["screen"] = (400, 800)
+    assert pages.scroll_to(id="row")["y"] == 300
+
+
 def test_시트에_덮인_요소는_그_자리에_있어도_누르지_않는다(sim):
     pages, app, fake = sim
     pages.launch()
@@ -712,7 +769,7 @@ def test_auto_run은_스크립트의_종료_코드를_상태로_옮긴다(auto):
     (out / "조건.py").write_text("import sys\nprint('1회차 성공')\nprint('끝: 한도')\nsys.exit(3)\n", encoding="utf-8")
     r = auto("--json", "auto", "run", "조건")
     doc = out_json(r)
-    assert r.code == 1 and doc["status"] == "exhausted" and doc["last"] == "끝: 한도"
+    assert r.code == 3 and doc["status"] == "exhausted" and doc["last"] == "끝: 한도"
     assert Path(doc["log"]).read_text(encoding="utf-8").startswith("1회차 성공")
     (out / "완료.py").write_text("print('끝')\n", encoding="utf-8")
     assert out_json(auto("--json", "auto", "run", "완료"))["status"] == "done"
@@ -722,4 +779,41 @@ def test_auto_run은_없는_스크립트면_있는_것을_알린다(auto):
     out = auto.ws.root / "auto" / "dev.fake.app"
     out.mkdir(parents=True)
     (out / "하나.py").write_text("", encoding="utf-8")
-    assert "하나" in out_json(auto("--json", "auto", "run", "둘"))["error"]
+    (out / "하나.trace.json").write_text("{}", encoding="utf-8")
+    (out / "메모.py").write_text("", encoding="utf-8")
+    error = out_json(auto("--json", "auto", "run", "둘"))["error"]
+    assert "하나" in error and "메모" not in error, "simap이 만든 스크립트만 알린다"
+
+
+def test_auto_run은_돈_회차_수를_돌려준다(auto):
+    out = auto.ws.root / "auto" / "dev.fake.app"
+    out.mkdir(parents=True)
+    (out / "셋.py").write_text("print('끝: 3회를 마쳤습니다 · 3회 가운데 성공 2, 실패 1 · 4초')\n", encoding="utf-8")
+    doc = out_json(auto("--json", "auto", "run", "셋"))
+    assert (doc["iterations"], doc["passed"], doc["failed"]) == (3, 2, 1)
+
+
+def test_auto_stop은_도는_스크립트를_멈추고_끝_줄을_남긴다(auto):
+    import threading
+
+    out = auto.ws.root / "auto" / "dev.fake.app"
+    out.mkdir(parents=True)
+    (out / "simrun.py").write_text((AUTO / "simrun.py").read_text(encoding="utf-8"), encoding="utf-8")
+    (out / "긴것.py").write_text(
+        "import sys, time\nimport simrun\nsimrun._cfg.update(udid='STOP-TEST-1', quiet=False)\n"
+        "simrun._device_lock = lambda: None\n"
+        "sys.exit(simrun.loop(lambda: time.sleep(0.1), minutes=1))\n", encoding="utf-8")
+    got = {}
+    t = threading.Thread(target=lambda: got.update(auto_cli.stage_run(auto.ws, out / "긴것.py", [])))
+    t.start()
+    wait = threading.Event().wait  # 이 픽스처는 time.sleep을 막아 둔다
+    for _ in range(100):
+        if auto_cli.running(auto.ws):
+            break
+        wait(0.05)
+    wait(1.0)
+    assert out_json(auto("--json", "auto", "stop"))["stopped"][0]["name"] == "긴것"
+    t.join(10)
+    assert got["status"] == "stopped" and "중단했습니다" in got["last"] and got["iterations"] >= 1
+    assert auto_cli.running(auto.ws) == []
+    assert "돌고 있는 스크립트가 없습니다" in out_json(auto("--json", "auto", "stop"))["error"]

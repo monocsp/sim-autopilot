@@ -41,7 +41,10 @@ def _note(point: dict, names: dict) -> str:
     elif point["kind"] == "alike":
         parts.append(f"‘{point.get('like')}’과(와) 비슷한 것 (눌러 보지 않음)")
     elif point["kind"] in KIND_NOTE:
-        parts.append(point.get("reason") or KIND_NOTE[point["kind"]])
+        reason = point.get("reason")
+        if point["kind"] == "skip" and reason:
+            reason = f"탐색 때 누르지 않음: {reason}"  # 탐색이 그랬다는 것이지, press가 막는다는 뜻이 아니다
+        parts.append(reason or KIND_NOTE[point["kind"]])
     if point.get("swipes"):
         parts.append(f"{point['swipes']}번 내린 자리")
     if point.get("label") and point["label"] != point["name"]:
