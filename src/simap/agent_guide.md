@@ -157,6 +157,40 @@ simap --json map flow S3 이름 --app 번들ID           # S3 화면까지 가�
 - action의 `scroll: true`는 내려야 보이는 요소, `tab: true`는 탭 막대의 단추, `assumed: true`는 눌러 보지 않고
   같은 단추가 다른 화면에서 간 곳으로 미루어 적은 것이다(탭 막대에 주로 붙는다).
 
+## 7. 좌표 코드로 자동화: `simap auto`
+
+앱 하나를 여덟 단계로 자동화한다. 단계는 파일로만 이어져서, 앞 단계의 파일이 있으면 그 단계만 따로 돌릴 수 있다.
+
+```
+simap --json auto status --app 번들ID      # stages[]의 done·stale과 next(다음에 돌릴 명령)
+simap --json auto launch --app 번들ID      # 1. 앱 켜기            → auto/번들ID/launch.json
+simap --json auto capture --app 번들ID --yes   # 2. 화면 찍기 (explore와 같음. 버튼을 실제로 누름)
+simap --json auto locate --app 번들ID      # 3. 버튼의 자리와 좌표  → coords.json
+simap --json auto coords --app 번들ID      # 4. 좌표를 파이썬 값으로 → coords.py
+simap --json auto pages --app 번들ID       # 5. 화면별 버튼과 길    → pages.py, simrun.py
+                                           # 6. 순서 짜기: 플로우를 저장한다 (4절, 또는 사람이 simap ui)
+simap --json auto script 플로우이름 --until-visible id=goal --times 50   # 7. 좌표를 재서 → 플로우이름.py
+simap --json auto run 플로우이름           # 8. 끝나는 조건까지 되풀이
+simap --json auto all --app 번들ID --yes   # 1~5를 한 번에
+```
+
+- `coords.json`의 `screens[].points[]`: `name`(코드에서 쓰는 이름), `label`, `x`, `y`, `frame`, `swipes`(맨 위에서 몇 번 내린
+  자리인지), `kind`(go 다른 화면으로, stay 그대로, skip 탐색이 누르지 않음, alike 번호만 다른 비슷한 것, untried), `to`, `selector`,
+  `danger`, `check`(selector가 없을 때 그 자리에 있어야 할 것). 같은 이름의 버튼이 여럿이어도 자리마다 하나씩 들어 있다.
+- `pages.py`를 쓰는 코드는 그 폴더에서 돌린다: `from pages import *` 뒤에 `goto(화면)`, `press(화면.버튼)`, `tap(x, y, id=…)`,
+  `visible(id=…)`, `read(id=…)`, `loop(once, until=…, times=…, minutes=…)`. `press`는 `danger=True`인 버튼을 막는다.
+- `auto script`는 좌표를 재려고 플로우를 실제로 한 번 돌린다. 끝나는 조건(`--times`, `--max-minutes`, `--until-visible`,
+  `--until-gone`, `--loop 루프이름`)이 없으면 만들지 않는다.
+- 만든 스크립트는 simap 없이 `python3 이름.py`로도 돈다(`simrun.py`와 AXe만 필요). 좌표 옆의 `id=`·`label=`은 그 자리에
+  있어야 할 요소다. 화면이 다르면 누르지 않고 실패하고, 요소가 다른 자리로 옮겨 갔으면 따라가 누른 뒤 알린다(`--strict`면 실패).
+- `auto run`의 `status`: done, exhausted(한도까지 돌았지만 조건을 못 채움), failed, stopped. 기록은 `log`, 마지막 줄들은 `tail`.
+  끝나는 규칙은 루프(5절)와 같다: 화면 조건은 회차 전마다 보고, 화면 조건이나 끝내기 스텝이 있을 때 한도에 닿으면 exhausted,
+  한도만 있으면 한도까지 돈 것이 done이다. 로그에는 누른 좌표가 `누름 (x, y)`로 남는다.
+- 누르기 전에 확인하는 것: 그 화면인지(`anchor`), 그 자리에 그 요소가 있는지, 시트나 알림창에 덮이지 않았는지, 화면 크기가 잰 때와
+  같은지. 하나라도 아니면 누르지 않고 실패한다. `goto`는 탐색이 실제로 눌러 본 길만 쓴다(`assumed=True`인 길은 `goto(화면, assumed=True)`).
+- 조건만 바꿔 다시 만들 때는 `auto script 이름 --reuse`(기기를 쓰지 않음).
+- 단계마다 다른 에이전트에게 맡기려면 저장소의 `skills/simap-auto`와 `agents/simap-*.md`를 쓴다.
+
 ## 막혔을 때
 
 - `error`에 "입력이 잠겨"가 있으면: `tree --shot`으로 화면이 멀쩡한지 본 뒤 `simap doctor --unlock-input`.

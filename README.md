@@ -236,6 +236,66 @@ steps:
 - 루프를 지워도 마지막 실행의 결과·로그·스크린샷은 "지운 루프의 지난 실행"에 남습니다.
 - 지도를 다시 만들면 같은 앱에서 짜던 순서를 화면 제목과 버튼으로 찾아 옮겨 옵니다.
 
+## 앱을 좌표 코드로 자동화하기 (`simap auto`)
+
+앱을 알아서 돌아다니며 화면을 찍고, 버튼의 좌표를 파이썬 코드로 적고, 짜 둔 순서를 끝나는 조건까지 되풀이하는 스크립트로 만듭니다.
+여덟 단계가 파일로만 이어져서, 한 단계만 따로 돌리거나 단계마다 다른 에이전트에게 맡길 수 있습니다.
+
+| 단계 | 명령 | 남기는 파일 |
+|---|---|---|
+| 1 앱 켜기 | `simap auto launch --app 번들ID` | `auto/번들ID/launch.json` |
+| 2 화면 찍기 | `simap auto capture --app 번들ID` | `.simap/maps/번들ID/map.json`, 화면별 PNG |
+| 3 좌표 찾기 | `simap auto locate` | `auto/번들ID/coords.json` |
+| 4 좌표 코드 | `simap auto coords` | `coords.py` |
+| 5 화면별 코드 | `simap auto pages` | `pages.py`, `simrun.py` |
+| 6 순서 짜기 | `simap ui` (화면에서 누르며) | `flows/이름.yaml` |
+| 7 스크립트 | `simap auto script 이름 --until-visible id=goal --times 50` | `auto/번들ID/이름.py` |
+| 8 되풀이 실행 | `simap auto run 이름` | `runs/이름-시각.log` |
+
+`simap auto all --app 번들ID`는 1~5단계를 한 번에 합니다. `simap auto status`는 어디까지 했는지와 다음 명령을 알려 줍니다.
+
+만들어지는 코드는 이렇게 생겼습니다.
+
+```python
+# coords.py: 화면마다 클래스, 버튼마다 (x, y)
+class 설정:  # S5 설정
+    닫기 = (350, 88)      # → 버튼판
+    적용 = (201, 412)     # 화면이 그대로
+    적용_2 = (201, 520)   # 같은 요소가 여럿이라 하나로 가리킬 수 없습니다
+    전체_삭제 = (201, 760)  # 위험할 수 있는 이름입니다 (‘삭제’)
+```
+
+```python
+# 직접 쓰는 코드: pages.py가 화면 사이의 길을 안다
+from pages import *
+
+goto(설정)              # 앱을 켜고 설정 화면까지 간다. 화면마다 도착을 확인한다
+press(설정.적용_2)       # 이름이 같은 버튼도 좌표로 골라 누른다
+loop(lambda: press(계산기.점수_올리기), until=lambda: visible(id="goal-reached"), times=50)
+```
+
+```python
+# 이름.py: 플로우를 한 번 돌려 잰 좌표와 되풀이 조건
+def once():
+    tap(67, 92.2, id='score-button')
+    tap(201, 822, label='버튼판', type='RadioButton')
+
+def done():
+    return visible(id='goal-reached')
+```
+
+- 만든 스크립트는 `python3 이름.py`로 돕니다. simap 없이 `simrun.py` 한 파일과 AXe만 있으면 됩니다.
+- 좌표 옆의 `id=`·`label=`은 그 자리에 있어야 할 요소입니다. 화면이 아직 안 바뀌었거나 다른 화면이면 누르지 않고 실패합니다.
+  요소가 다른 자리로 옮겨 갔으면 따라가 누른 뒤 알려 주고, `--strict`를 붙이면 실패로 둡니다.
+- 삭제·결제·로그아웃처럼 탐색이 누르지 않은 버튼은 `press`도 막습니다. `press(버튼, force=True)`로만 눌립니다.
+- 누르기 전에 그 화면인지, 그 자리에 그 요소가 있는지, 시트나 알림창에 덮이지 않았는지를 봅니다. 누르기를 보내다 끊기면
+  눌렸는지 알 수 없으니 다시 누르지 않고 멈춥니다. 로그에는 누른 좌표가 `누름 (x, y)`로 남습니다.
+- `goto`는 탐색이 실제로 눌러 본 길만 씁니다. 모양이 같은 화면에서 미루어 적은 길(`assumed=True`)은 `goto(화면, assumed=True)`로만 씁니다.
+- 끝나는 규칙은 루프와 같습니다. 화면 조건은 회차 전마다 보고, 조건이 있는데 한도에 닿으면 종료 코드 3, 한도만 있으면 0입니다.
+- 조건만 바꿔 스크립트를 다시 만들 때는 `simap auto script 이름 --reuse`를 씁니다. 기기를 건드리지 않습니다.
+- 좌표는 탐색한 기기의 화면 크기에 맞습니다. 크기가 다른 기기에서는 돌지 않고 멈추니 2단계부터 다시 합니다.
+- 단계마다 다른 에이전트에게 맡길 때는 `skills/simap-auto`(순서)와 `agents/simap-*.md`(단계별 에이전트 8개)를 씁니다.
+
 ## 다른 에이전트가 쓰게 하기
 
 Claude Code 같은 에이전트가 simap을 도구로 쓸 수 있습니다. 에이전트는 화면을 읽고 플로우를 쓰는 데까지만 관여하고, 재생은 지금처럼 코드만으로 합니다.

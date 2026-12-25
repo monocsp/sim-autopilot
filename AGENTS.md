@@ -19,3 +19,6 @@ Claude Code에서는 `skills/simap` 폴더를 `~/.claude/skills/`나 프로젝�
 - 실제 시뮬레이터 시나리오: `SIMAP_E2E=1 .venv/bin/python -m pytest tests/e2e -q` (켜진 시뮬레이터와 데모 앱 필요, 20분쯤)
 - 웹 화면은 `src/simap/web/index.html` 한 파일이다.
 - 에이전트 안내의 원본은 `src/simap/agent_guide.md`다. 명령을 바꾸면 함께 고친다.
+- 좌표 자동화의 단계 모듈(`src/simap/auto/`의 locate, pygen, scriptgen, simrun)은 표준 라이브러리만 쓰고 서로를 불러오지
+  않는다. 주고받는 것은 JSON 문서뿐이고, 잇는 일은 `src/simap/auto_cli.py`가 한다. 테스트가 이 규칙을 검사한다.
+- 단계별 스킬은 `skills/simap-*`, 단계별 에이전트 정의는 `agents/simap-*.md`다. 명령이나 파일 이름을 바꾸면 함께 고친다.
