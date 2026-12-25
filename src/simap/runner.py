@@ -44,6 +44,7 @@ class Runner:
         self.launch_settle = launch_settle
         self.clock = clock
         self._sleep = sleep
+        self.last_read = None  # 방금 통과한 expect_text가 화면에서 읽은 글자
 
     # 중단을 바로 알아채도록 긴 대기를 잘게 나눈다
     def pause(self, seconds: float, *, any_stop: bool = False) -> None:
@@ -149,6 +150,7 @@ class Runner:
                 if not _text_matches(el, step):
                     shown = " / ".join(f"“{t}”" for t in (el.label, el.value) if t is not None)
                     raise _NotYet(f"화면의 글자는 {shown}입니다")
+                self.last_read = el.label if el.label is not None else el.value
             self._wait(text_ok, wait)
         elif kind == "sleep":
             self.pause(step["seconds"])
@@ -166,6 +168,7 @@ class Runner:
             if self.stop() == "now":
                 raise Cancelled("중단 요청으로 멈췄습니다")
             text = label(step)
+            self.last_read = None
             self.on_event({"kind": "step_start", "index": i, "total": total, "label": text})
             started = self.clock()
             try:
@@ -188,6 +191,7 @@ class Runner:
             self.on_event(
                 {"kind": "step_ok", "index": i, "label": text,
                  "seconds": round(self.clock() - started, 2)}
+                | ({"read": self.last_read} if self.last_read is not None else {})
             )
             if step.get("on_success"):
                 raise Finished(i, text, step["on_success"])

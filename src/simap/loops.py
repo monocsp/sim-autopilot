@@ -27,7 +27,7 @@ from typing import Callable
 
 import yaml
 
-from . import flow as flowmod, schedule
+from . import flow as flowmod, schedule, selectors as sel
 from .errors import Cancelled, Finished, SimapError, StepFailed
 from .flow import Flow
 from .runner import Runner
@@ -257,7 +257,30 @@ class Workspace:
                 state["stop_requested"] = (path.parent / "stop").read_text(encoding="utf-8").strip() or None
             except OSError:
                 pass
+        state["shots"] = sorted(p.name for p in path.parent.glob("shot-*.png"))[-12:]
         return state
+
+    def orphan_runs(self, limit: int = 5) -> list[dict]:
+        """지워진 루프의 마지막 실행들. 루프를 지워도 기록은 남아 있다."""
+        if not self.runs_dir.exists():
+            return []
+        try:
+            known = set(self.loops())
+        except SimapError:
+            return []
+        out, seen = [], set()
+        for d in sorted(self.runs_dir.iterdir(), reverse=True)[:300]:
+            if not (d / "state.json").exists():
+                continue
+            state = self.read_run(d.name)
+            name = state.get("loop")
+            if not name or name in known or name in seen:
+                continue
+            seen.add(name)
+            out.append(state)
+            if len(out) >= limit:
+                break
+        return out
 
     def runs(self, loop: str | None = None, limit: int = 20) -> list[dict]:
         if not self.runs_dir.exists():
@@ -541,6 +564,14 @@ def execute_run(
                 state["failed"] += 1
                 saved = runner.capture(d / f"fail-{n:04d}")
                 failure = {"iteration": n, "step": e.index + 1, "label": e.label, "error": e.cause, **saved}
+                target = flow.steps[e.index].get("target")
+                if target:
+                    failure["target"] = target
+                    try:
+                        shown = json.loads((d / saved["elements"]).read_text(encoding="utf-8"))
+                        failure["candidates"] = sel.similar(shown, target)
+                    except (KeyError, OSError, ValueError):
+                        pass
                 state["failures"] = (state["failures"] + [failure])[-50:]
                 emit({"kind": "iter_fail", **failure})
                 if loop.on_fail == "stop":

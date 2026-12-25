@@ -537,3 +537,11 @@ def test_an_interrupted_scroll_is_noted_and_exploration_goes_on(tmp_path):
     doc = explorer(app, tmp_path).run()
     assert "약관" in by_title(doc) and doc["stats"]["pending"] == 0
     assert any("입력이 끊긴" in n for n in doc["notes"]) and "오류" not in doc["stop_reason"]
+
+
+def test_extra_deny_words_keep_named_buttons_unpressed(tmp_path):
+    app = simple_app()
+    doc = explorer(app, tmp_path, deny=explore.DENY + ("프로필",)).run()
+    assert "go-profile" not in app.pressed
+    assert "위험" in {a["label"]: a.get("reason", "") for a in by_title(doc)["홈"]["actions"]}["프로필"]
+    assert set(by_title(doc)) == {"홈"}

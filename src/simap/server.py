@@ -92,6 +92,7 @@ class App:
             "flows": flows,
             "loops": loops,
             "loops_error": loops_error,
+            "orphan_runs": self.ws.orphan_runs(),
             "scheduler": self.scheduler_on,
             "input_locked": bool(self.udid and self._input_locks(self.udid)),
         }
