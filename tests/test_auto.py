@@ -705,7 +705,7 @@ def test_단계_모듈은_표준_라이브러리만_쓴다(name):
 def auto(cli, monkeypatch):
     """가짜 앱을 붙인 명령줄."""
     app = shop_app()
-    monkeypatch.setattr("simap.cli.AxeBackend", lambda: app)
+    monkeypatch.setattr("simap.cli.MultiBackend", lambda: app)
     monkeypatch.setattr(explore, "_sleep", lambda s: None)
     monkeypatch.setattr("simap.auto_cli.time.sleep", lambda s: None)
     cli.app = app

@@ -335,18 +335,18 @@ def resolve_device(backend, spec: str | None) -> dict:
         if len(booted) == 1:
             return booted[0]
         if not booted:
-            raise SimapError("켜져 있는 시뮬레이터가 없습니다. `simap devices`로 목록을 보고 `--device`로 고르세요")
+            raise SimapError("켜져 있는 기기가 없습니다. `simap devices`로 목록을 보고 `--device`로 고르세요")
         names = ", ".join(f"{d['name']} ({d['os']})" for d in booted)
-        raise SimapError(f"켜져 있는 시뮬레이터가 여러 대입니다. `--device`로 하나를 고르세요: {names}")
+        raise SimapError(f"켜져 있는 기기가 여러 대입니다. `--device`로 하나를 고르세요: {names}")
     matches = [d for d in devices if d["udid"] == spec] or [d for d in devices if d["name"] == spec]
     if not matches:
-        raise SimapError(f"'{spec}' 시뮬레이터가 없습니다. `simap devices`로 목록을 확인하세요")
+        raise SimapError(f"'{spec}' 기기가 없습니다. `simap devices`로 목록을 확인하세요")
     if len(matches) > 1:
         on = [d for d in matches if d["booted"]]
         if len(on) == 1:
             return on[0]
         raise SimapError(
-            f"'{spec}' 이름의 시뮬레이터가 {len(matches)}대입니다. UDID로 지정하세요: "
+            f"'{spec}' 이름의 기기가 {len(matches)}대입니다. UDID로 지정하세요: "
             + ", ".join(f"{d['udid']} ({d['os']})" for d in matches)
         )
     return matches[0]

@@ -188,7 +188,7 @@ def _validate(step: dict) -> dict:
         step["seconds"] = _number(step.get("seconds"), "sleep 시간", 0, 3600)
     elif kind == "press":
         allowed |= {"button"}
-        from .backend import BUTTONS
+        from .backend import ALL_BUTTONS as BUTTONS
 
         if step.get("button") not in BUTTONS:
             raise SimapError(f"press에 쓸 수 있는 버튼: {', '.join(BUTTONS)}")

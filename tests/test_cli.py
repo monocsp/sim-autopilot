@@ -58,7 +58,7 @@ def backend():
 
 @pytest.fixture
 def cli(ws, backend, monkeypatch, capsys):
-    monkeypatch.setattr("simap.cli.AxeBackend", lambda: backend)
+    monkeypatch.setattr("simap.cli.MultiBackend", lambda: backend)
     monkeypatch.setattr(loopmod, "execute_run", functools.partial(loopmod.execute_run, runner_options=FAST))
     monkeypatch.setattr("sys.stdin", io.StringIO(""))  # 비대화형
     return Cli(ws, backend, capsys)
@@ -575,7 +575,7 @@ def test_켜진_기기가_없으면_start는_1과_안내(cli, backend):
     cli("loop", "add", "카운터", "--flow", "f", "--times", "2")
     r = cli("start", "카운터")
     assert r.code == 1
-    assert "켜져 있는 시뮬레이터가 없습니다" in r.err
+    assert "켜져 있는 기기가 없습니다" in r.err
     assert backend.taps() == []
 
 
@@ -931,7 +931,7 @@ class TestTreeWithoutIds:
 def test_tree에_없는_기기를_주면_1(cli):
     r = cli("tree", "--device", "없는 폰")
     assert r.code == 1
-    assert "오류: '없는 폰' 시뮬레이터가 없습니다" in r.err
+    assert "오류: '없는 폰' 기기가 없습니다" in r.err
 
 
 def test_install은_백엔드에_설치를_맡기고_번들_ID를_알려_준다(cli, backend):

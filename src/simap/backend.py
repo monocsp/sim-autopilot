@@ -5,6 +5,7 @@ from __future__ import annotations
 import hashlib
 import json
 import os
+import re
 import shutil
 import subprocess
 import tarfile
@@ -27,6 +28,8 @@ TOOLS_DIR = Path.home() / ".simap" / "tools"
 # 기기의 물리 버튼과, 키보드에서 글자가 아닌 키(HID 키코드). 둘 다 press 스텝으로 누른다
 KEYS = {"enter": 40, "escape": 41, "backspace": 42, "tab": 43}
 BUTTONS = ("home", "lock", "side-button", "siri", *KEYS)
+# 플로우에 적을 수 있는 버튼 전부. 기기가 받는지는 그 기기의 백엔드가 누를 때 알린다
+ALL_BUTTONS = (*BUTTONS, "back", "recent", "reload")
 
 
 def find_axe() -> str | None:
@@ -271,3 +274,93 @@ class AxeBackend:
             _run([self.axe, "key", str(KEYS[button]), "--udid", udid], timeout=30)
         else:
             _run([self.axe, "button", button, "--udid", udid], timeout=30)
+
+
+IOS_UDID = re.compile(r"^[0-9A-Fa-f]{8}(-[0-9A-Fa-f]{4}){3}-[0-9A-Fa-f]{12}$")
+
+
+def platform_of(udid: str) -> str:
+    """기기 ID의 모양으로 플랫폼을 가린다. 시뮬레이터는 UUID, 브라우저는 web:으로 시작, 나머지는 adb 기기."""
+    if str(udid).startswith("web:"):
+        return "web"
+    return "ios" if IOS_UDID.match(str(udid)) else "android"
+
+
+class MultiBackend:
+    """기기 ID를 보고 그 플랫폼의 백엔드로 넘긴다. 메서드는 AxeBackend와 같다.
+
+    한 플랫폼의 도구가 없어도 다른 플랫폼은 쓸 수 있게, 기기 목록은 되는 쪽만 모은다.
+    """
+
+    def __init__(self, ios=None, android=None, web=None):
+        self._made = {"ios": ios, "android": android, "web": web}
+
+    def backend(self, platform: str):
+        if self._made.get(platform) is None:
+            if platform == "ios":
+                self._made[platform] = AxeBackend()
+            elif platform == "android":
+                from .backend_android import AndroidBackend
+
+                self._made[platform] = AndroidBackend()
+            else:
+                from .backend_web import WebBackend
+
+                self._made[platform] = WebBackend()
+        return self._made[platform]
+
+    def of(self, udid: str):
+        return self.backend(platform_of(udid))
+
+    @property
+    def axe(self) -> str:
+        return self.backend("ios").axe
+
+    def devices(self) -> list[dict]:
+        out = []
+        for platform in ("ios", "android", "web"):
+            try:
+                found = self.backend(platform).devices()
+            except (SimapError, ImportError):
+                continue  # 그 플랫폼의 도구가 없다
+            out += [{**d, "platform": platform} for d in found]
+        return out
+
+    def input_locks(self, udid: str) -> list[Path]:
+        return self.of(udid).input_locks(udid)
+
+    def clear_input_locks(self, udid: str) -> int:
+        return self.of(udid).clear_input_locks(udid)
+
+    def boot(self, udid: str) -> None:
+        self.of(udid).boot(udid)
+
+    def install(self, udid: str, app_path: str) -> str:
+        return self.of(udid).install(udid, app_path)
+
+    def apps(self, udid: str) -> list[dict]:
+        return self.of(udid).apps(udid)
+
+    def launch(self, udid: str, bundle: str) -> None:
+        self.of(udid).launch(udid, bundle)
+
+    def terminate(self, udid: str, bundle: str) -> None:
+        self.of(udid).terminate(udid, bundle)
+
+    def screen(self, udid: str) -> Screen:
+        return self.of(udid).screen(udid)
+
+    def screenshot(self, udid: str, path: str) -> None:
+        self.of(udid).screenshot(udid, path)
+
+    def tap(self, udid: str, x: float, y: float, hold: float | None = None) -> None:
+        self.of(udid).tap(udid, x, y, hold)
+
+    def swipe(self, udid: str, x1: float, y1: float, x2: float, y2: float, seconds: float) -> None:
+        self.of(udid).swipe(udid, x1, y1, x2, y2, seconds)
+
+    def type(self, udid: str, text: str) -> None:
+        self.of(udid).type(udid, text)
+
+    def press(self, udid: str, button: str) -> None:
+        self.of(udid).press(udid, button)

@@ -11,7 +11,7 @@ import time
 from dataclasses import replace
 
 from . import __version__, flow as flowmod, loops as loopmod, schedule, selectors as sel
-from .backend import AXE_VERSION, AxeBackend, find_axe, install_axe
+from .backend import AXE_VERSION, AxeBackend, MultiBackend, find_axe, install_axe
 from .errors import SimapError
 from .loops import ACTIVE, Loop, Workspace
 
@@ -342,7 +342,11 @@ def cmd_doctor(args, ws, backend):
     try:
         devices = backend.devices()
         booted = [d for d in devices if d["booted"]]
-        print(f"✓ 시뮬레이터 {len(devices)}대 (켜진 기기 {len(booted)}대)")
+        sims = [d for d in devices if d.get("platform", "ios") == "ios"]
+        print(f"✓ 시뮬레이터 {len(sims)}대 (켜진 기기 {sum(d['booted'] for d in sims)}대)")
+        others = [d for d in devices if d.get("platform", "ios") != "ios"]
+        if others:
+            print(f"✓ 안드로이드·웹 기기 {len(others)}대 (켜진 기기 {sum(d['booted'] for d in others)}대)")
         for d in booted:
             print(f"    {d['name']} · {d['os']} · {d['udid']}")
         if not booted:
@@ -376,6 +380,11 @@ def cmd_devices(args, ws, backend):
     devices = [d for d in backend.devices() if d["booted"] or not getattr(args, "booted", False)]
     _result(devices=devices)
     rows = [["●" if d["booted"] else "", d["name"], d["os"], d["udid"]] for d in devices]
+    if any(d.get("platform", "ios") != "ios" for d in devices):  # 시뮬레이터만 있으면 전과 같게 보인다
+        rows = [[*r[:3], d.get("platform", "ios"), r[3]] for r, d in zip(rows, devices)]
+        rows.sort(key=lambda r: (r[0] == "", r[3], r[2], r[1]))
+        _table(rows, ["켜짐", "이름", "OS", "종류", "ID"])
+        return 0
     rows.sort(key=lambda r: (r[0] == "", r[2], r[1]))
     _table(rows, ["켜짐", "이름", "OS", "UDID"])
     return 0
@@ -1227,7 +1236,7 @@ def _main(argv: list[str], errors: list | None = None) -> int:
         return 0
     try:
         ws = Workspace(args.dir)
-        return int(args.fn(args, ws, AxeBackend()) or 0)
+        return int(args.fn(args, ws, MultiBackend()) or 0)
     except SimapError as e:
         print(f"오류: {e}", file=sys.stderr)
         if errors is not None:
