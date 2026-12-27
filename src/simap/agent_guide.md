@@ -1,6 +1,6 @@
 # simap 에이전트 안내
 
-simap은 iOS 시뮬레이터의 앱을 누르고 밀고 입력하는 명령줄 도구다. 실행에는 LLM이 끼지 않는다.
+simap은 iOS 시뮬레이터, 안드로이드 에뮬레이터, 웹 브라우저(Chrome)의 앱을 누르고 밀고 입력하는 명령줄 도구다. 실행에는 LLM이 끼지 않는다.
 에이전트는 화면을 읽어 플로우(YAML)를 쓰고, simap이 그 플로우를 그대로 되풀이한다.
 
 ## 규칙
@@ -193,6 +193,29 @@ simap --json auto all --app 번들ID --yes   # 1~5를 한 번에
 - 조건만 바꿔 다시 만들 때는 `auto script 이름 --reuse`(기기를 쓰지 않음).
 - `python3 이름.py`로 직접 돌려도 simap과 같은 기기 잠금을 잡는다. 도는 동안 다른 simap 명령은 그 기기를 쓰지 못한다.
 - 단계마다 다른 에이전트에게 맡기려면 저장소의 `skills/simap-auto`와 `agents/simap-*.md`를 쓴다.
+
+## 8. 기기의 종류: iOS, 안드로이드, 웹
+
+명령은 같고 기기 ID와 앱 자리에 적는 것만 다르다. `devices`의 `platform`이 `ios`, `android`, `web` 가운데 하나다.
+
+| 종류 | `--device` | 앱 | 더 쓰는 `press` 버튼 |
+| --- | --- | --- | --- |
+| iOS 시뮬레이터 | UDID나 이름 | 번들 ID | `home`, `lock`, `side-button`, `siri` |
+| 안드로이드 에뮬레이터 | `emulator-5554`, 꺼진 것은 `avd:이름` | 패키지 이름 | `home`, `back`, `recent`, `lock` |
+| 웹 브라우저 | `web:desktop`, `web:mobile` | 주소 (`example.com/page`) | `back`, `reload`, `home` |
+
+```
+simap --json boot web:desktop                 # 전용 프로필의 Chrome을 연다. 창 없이: 환경 변수 SIMAP_WEB_HEADLESS=1
+simap --json do "launch: example.com/page" --device web:desktop
+simap --json tree --device emulator-5554
+simap --json shutdown web:desktop             # 켠 것은 끝나면 끈다. 사용자가 켜 둔 기기는 끄지 않는다
+```
+
+- 켜진 기기가 여러 대면 명령마다 `--device`를 붙이거나 환경 변수 `SIMAP_DEVICE`에 기기 ID를 넣어 둔다.
+- 웹의 플로우는 `app: "주소"`로 적는다. `auto`의 `--app`에도 주소를 적는다.
+- 안드로이드의 `type`은 영문·숫자·기호만 된다. 요소의 `id`는 resource-id의 `:id/` 뒷부분이다.
+- 웹 요소의 `id`는 `data-testid`, `id`, `name` 순으로 처음 있는 것이다. 탭(`role=tab`)과 라디오는 `RadioButton`,
+  `<dialog>`는 `Sheet`, 링크는 `Link`로 읽힌다.
 
 ## 막혔을 때
 

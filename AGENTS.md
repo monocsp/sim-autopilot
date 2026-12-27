@@ -17,6 +17,12 @@ Claude Code에서는 `skills/simap` 폴더를 `~/.claude/skills/`나 프로젝�
 
 - 단위 테스트: `.venv/bin/python -m pytest tests -q` (시뮬레이터 없이 돈다)
 - 실제 시뮬레이터 시나리오: `SIMAP_E2E=1 .venv/bin/python -m pytest tests/e2e -q` (켜진 시뮬레이터와 데모 앱 필요, 20분쯤)
+- 안드로이드·웹 시나리오: `SIMAP_E2E=1 .venv/bin/python -m pytest tests/e2e/test_other_platforms.py -q` (웹은 Chrome만 있으면 되고,
+  안드로이드는 켜진 에뮬레이터 한 대와 `./demo/android/build.sh`로 만든 APK가 필요하다). 켜진 기기가 여러 대면 iOS 시나리오에는
+  `SIMAP_DEVICE=시뮬레이터UDID`를 붙인다.
+- 기기를 다루는 층은 셋이다: `backend.py`(iOS, AXe), `backend_android.py`(adb), `backend_web.py`(Chrome 원격 디버깅). `MultiBackend`가
+  기기 ID의 모양으로 고른다. `auto/simrun.py`에는 안드로이드·웹 조작의 복사본이 있다(다른 모듈을 불러오지 않는 규칙 때문). 한쪽을
+  고치면 다른 쪽도 고친다.
 - 웹 화면은 `src/simap/web/index.html` 한 파일이다.
 - 에이전트 안내의 원본은 `src/simap/agent_guide.md`다. 명령을 바꾸면 함께 고친다.
 - 좌표 자동화의 단계 모듈(`src/simap/auto/`의 locate, pygen, scriptgen, simrun)은 표준 라이브러리만 쓰고 서로를 불러오지
