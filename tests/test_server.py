@@ -1047,3 +1047,22 @@ def test_after_쿼리가_숫자가_아니면_400(client, ws):
     run_id = client.post(f"{LOOP}/start").json["run_id"]
     client.wait_run(run_id)
     assert client.get(f"/api/runs/{run_id}?after=abc").status == 400
+
+
+def test_브라우저의_앱_목록에는_열린_주소와_플로우에_적힌_주소가_한_번씩_나온다(tmp_path):
+    from simap.loops import Workspace
+    from simap.server import App
+
+    class Web:
+        def devices(self):
+            return [{"udid": "web:desktop", "name": "웹", "os": "Chrome", "booted": True, "platform": "web"}]
+
+        def apps(self, udid):
+            return [{"bundle": "http://127.0.0.1:8799/pad/", "name": "버튼판", "user": True}]
+
+    ws = Workspace(tmp_path)
+    ws.flows_dir.mkdir(parents=True, exist_ok=True)
+    (ws.flows_dir / "a.yaml").write_text('app: "127.0.0.1:8799/pad"\nsteps:\n  - sleep: 1\n', encoding="utf-8")
+    (ws.flows_dir / "b.yaml").write_text('app: "example.com/x"\nsteps:\n  - sleep: 1\n', encoding="utf-8")
+    (ws.flows_dir / "c.yaml").write_text("app: com.example.app\nsteps:\n  - sleep: 1\n", encoding="utf-8")
+    assert [a["bundle"] for a in App(ws, Web()).apps()] == ["http://127.0.0.1:8799/pad/", "example.com/x"]
