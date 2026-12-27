@@ -1,6 +1,6 @@
 # simap
 
-iOS 시뮬레이터에 띄운 앱을 탭·스와이프·입력으로 조작하는 순서를 만들어 두고, 스크립트로 반복 실행하는 도구입니다. 실행할 때 AI 에이전트는 쓰지 않습니다. 저장된 YAML을 파이썬이 그대로 재생합니다.
+iOS 시뮬레이터, 안드로이드 에뮬레이터, 웹 브라우저(Chrome)에 띄운 앱을 탭·스와이프·입력으로 조작하는 순서를 만들어 두고, 스크립트로 반복 실행하는 도구입니다. 실행할 때 AI 에이전트는 쓰지 않습니다. 저장된 YAML을 파이썬이 그대로 재생합니다.
 
 ![플로우 만들기 화면](docs/report/img/u01-popover.png)
 
@@ -23,6 +23,34 @@ uv run simap setup     # AXe 2.3.0을 ~/.simap/tools에 내려받고 환경을 �
 uv run simap devices
 uv run simap boot "iPhone 18 Pro"
 ```
+
+### 안드로이드 에뮬레이터와 웹 브라우저
+
+같은 명령을 세 종류의 기기에 씁니다. 기기 ID의 모양으로 종류를 가립니다.
+
+| 종류 | 기기 ID | 앱 자리에 적는 것 | 필요한 것 |
+| --- | --- | --- | --- |
+| iOS 시뮬레이터 | UDID (`B4B2…`) | 번들 ID | Xcode, AXe |
+| 안드로이드 에뮬레이터 | adb 시리얼 (`emulator-5554`), 꺼진 것은 `avd:이름` | 패키지 이름 | Android SDK의 `adb`와 `emulator` |
+| 웹 브라우저 | `web:desktop`(1280×800), `web:mobile`(390×844) | 주소 (`example.com/page`) | Chrome, Chromium, Edge 가운데 하나 |
+
+```bash
+uv run simap devices                         # 세 종류가 한 표에 나옵니다
+uv run simap boot avd:Pixel_7                # 에뮬레이터 켜기
+uv run simap boot web:desktop                # simap 전용 프로필로 Chrome 창 열기
+uv run simap do "launch: 127.0.0.1:8799/pad/" --device web:desktop
+uv run simap tree --device emulator-5554
+uv run simap shutdown web:desktop            # simap이 연 창 닫기 (시뮬레이터·에뮬레이터도 같은 명령으로 끕니다)
+```
+
+- 켜진 기기가 여러 대면 `--device`로 고르거나 환경 변수 `SIMAP_DEVICE`에 기본 기기를 적어 둡니다.
+- `adb`는 `SIMAP_ADB` → PATH → `~/Library/Android/sdk/platform-tools/adb` 순으로, Chrome은 `SIMAP_CHROME` → 설치된 Chrome·Chromium·Edge 순으로 찾습니다. 따로 내려받는 것은 없습니다.
+- 웹 브라우저는 쓰던 Chrome과 섞이지 않게 `~/.simap/web/profiles/` 아래 전용 프로필로 엽니다. `SIMAP_WEB_HEADLESS=1`이면 창 없이 엽니다.
+- 버튼 이름: 안드로이드는 `home`, `back`, `recent`, `lock`, 웹은 `back`, `reload`, `home`(페이지 맨 위로)을 더 씁니다.
+- 좌표의 단위는 iOS는 pt, 안드로이드는 px, 웹은 보이는 영역의 CSS px입니다.
+- 화면 탐색과 `simap auto`(좌표 코드)도 세 종류에서 같습니다. 웹은 `--app`에 주소를 적습니다.
+
+데모: 안드로이드는 `./demo/android/build.sh`로 만든 `demo/build/SimapPad.apk`, 웹은 `./demo/web/serve.sh`로 띄운 `127.0.0.1:8799/pad/`와 `/maze/`입니다.
 
 ## 데모 앱으로 첫 루프 돌리기
 
@@ -317,7 +345,10 @@ simap --json run 이름 --times 5
 
 ## 알아 둘 점
 
-- iOS 시뮬레이터만 됩니다. 실제 기기와 Android는 지원하지 않습니다.
+- iOS 시뮬레이터, 안드로이드 에뮬레이터, Chrome 계열 브라우저에서 됩니다. iOS 실제 기기는 지원하지 않습니다.
+- 안드로이드는 한 번 화면을 읽는 데 1~2초가 걸려 iOS보다 느립니다(데모에서 스텝 하나에 2초쯤). 글자 입력은 영문·숫자·기호만 됩니다.
+- 안드로이드의 화면 정보에는 시트가 뒤 화면을 덮는지가 없습니다. 대화상자가 뜨면 그 창의 요소만 읽힙니다.
+- 웹에서 `<canvas>`에 그린 것, 다른 출처의 `<iframe>` 안은 요소로 잡히지 않습니다. 링크가 새 탭을 열면 그 탭을 따라가고, `launch`는 탭을 하나만 남깁니다.
 - 접근성 정보가 없는 화면(게임, 직접 그린 캔버스)은 요소가 잡히지 않아 좌표로만 조작할 수 있습니다.
 - 한글 입력은 시뮬레이터 키보드에 한국어(두벌식)가 추가돼 있어야 합니다.
 - `launch` 스텝(앱 실행)은 앱을 껐다 켤 뿐 상태를 초기화하지 않습니다. 로그인 상태나 저장된 데이터는 남습니다. 매 회차가 같은 상태에서 시작해야 하면 플로우 안에 되돌리는 스텝을 넣으세요.

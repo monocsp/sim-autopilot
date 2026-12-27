@@ -1,6 +1,6 @@
 ---
 name: simap-capture
-description: iOS 시뮬레이터 앱을 돌아다니며 화면을 하나씩 찍어 화면 지도(map.json과 화면별 그림)를 만든다.
+description: 기기(iOS 시뮬레이터, 안드로이드 에뮬레이터, 웹 브라우저)에 띄운 앱을 돌아다니며 화면을 하나씩 찍어 화면 지도(map.json과 화면별 그림)를 만든다.
 ---
 
 # 화면 찍기
