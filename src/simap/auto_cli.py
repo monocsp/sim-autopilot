@@ -17,6 +17,7 @@ from pathlib import Path
 
 from . import flow as flowmod, loops as loopmod
 from .auto import STAGES, locate, pygen, scriptgen
+from .backend import platform_of
 from .errors import Finished, SimapError, StepFailed
 
 RUNTIME = Path(__file__).parent / "auto" / "simrun.py"
@@ -28,9 +29,12 @@ def auto_root(ws) -> Path:
 
 
 def workdir(ws, app: str) -> Path:
-    if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._-]*", app or ""):
-        raise SimapError(f"번들 ID가 이상합니다: {app!r}")
-    return auto_root(ws) / app
+    from . import explore
+
+    try:
+        return auto_root(ws) / explore.app_key(app)
+    except SimapError:
+        raise SimapError(f"번들 ID가 이상합니다: {app!r}") from None
 
 
 def pick_app(ws, app: str | None) -> str:
@@ -39,7 +43,18 @@ def pick_app(ws, app: str | None) -> str:
         return app
     from . import explore
 
-    known = {p.name for p in auto_root(ws).glob("*") if p.is_dir()} | {m["app"] for m in explore.list_maps(ws)}
+    known = {m["app"] for m in explore.list_maps(ws)}
+    keys = {explore.app_key(a) for a in known}
+    for p in auto_root(ws).glob("*"):  # 지도 없이 폴더만 있는 앱. 웹 주소는 폴더 이름과 달라 안에 적힌 것을 읽는다
+        if p.is_dir() and p.name not in keys:
+            name = p.name
+            for doc in ("coords.json", "launch.json"):
+                try:
+                    name = json.loads((p / doc).read_text(encoding="utf-8"))["app"]
+                    break
+                except (OSError, ValueError, KeyError):
+                    continue
+            known.add(name)
     if len(known) == 1:
         return known.pop()
     if not known:
@@ -73,7 +88,7 @@ def copy_runtime(out: Path) -> Path:
 
 def stage_launch(ws, backend, app: str, device_spec: str | None) -> dict:
     device = loopmod.resolve_device(backend, device_spec)
-    if app not in {a["bundle"] for a in backend.apps(device["udid"])}:
+    if platform_of(device["udid"]) != "web" and app not in {a["bundle"] for a in backend.apps(device["udid"])}:
         raise SimapError(f"{device['name']}에 {app} 앱이 없습니다. `simap apps`로 번들 ID를 확인하거나 `simap install 경로.app`")
     lock = loopmod.DeviceLock(device["udid"], f"{app} 켜기")
     lock.acquire()
@@ -102,7 +117,11 @@ def stage_locate(ws, app: str) -> tuple[dict, Path]:
     from . import explore
 
     try:
-        doc = locate.build(explore.load_map(ws, app))
+        source = explore.load_map(ws, app)
+        launch = workdir(ws, app) / "launch.json"
+        if not source.get("device") and launch.exists():
+            source = dict(source, device=json.loads(launch.read_text()).get("device"))
+        doc = locate.build(source)
     except locate.LocateError as e:
         raise SimapError(str(e)) from e
     doc["map"] = str(explore.map_dir(ws, app) / "map.json")
@@ -232,6 +251,7 @@ def make_script(ws, backend, flow, loop, *, name: str | None = None, device_spec
         finally:
             lock.release()
     doc = {"version": 1, "unit": "pt", "app": flow.app, "name": name, "flow": flow.name, "size": size,
+           "platform": old.get("platform", "ios") if reuse else platform_of(device["udid"]),
            "timeout": flow.timeout, "measured": round(time.time(), 1), "steps": steps, "loop": rule}
     try:
         code = scriptgen.script_py(doc)
@@ -261,6 +281,25 @@ def find_script(ws, name: str, app: str | None) -> Path:
     raise SimapError(f"'{name}' 스크립트가 여러 앱에 있습니다. --app으로 고르세요: {', '.join(p.parent.name for p in hits)}")
 
 
+def _device_for(backend, folder: Path) -> dict:
+    """스크립트를 돌릴 기기. 켜진 기기가 여럿이면 이 앱을 켰던 기기, 그다음 이 앱과 같은 종류의 기기 하나를 고른다."""
+    booted = [d for d in backend.devices() if d["booted"]]
+    if len(booted) > 1 and not os.environ.get("SIMAP_DEVICE"):  # 사용자가 정해 둔 기본 기기가 먼저다
+        udid = platform = None
+        try:
+            udid = (json.loads((folder / "launch.json").read_text(encoding="utf-8")).get("device") or {}).get("udid")
+        except (OSError, ValueError):
+            pass
+        try:
+            platform = json.loads((folder / "coords.json").read_text(encoding="utf-8")).get("platform")
+        except (OSError, ValueError):
+            pass
+        same = [d for d in booted if d["udid"] == udid] or [d for d in booted if d.get("platform", "ios") == platform]
+        if len(same) == 1:
+            return same[0]
+    return loopmod.resolve_device(backend, None)
+
+
 def stage_run(ws, script: Path, extra: list[str], *, backend=None, on_line=None, stop=None,
               lock_udid: str | None = None) -> dict:
     """스크립트를 돌려 줄마다 기록한다. 기기를 알면 다른 실행과 겹치지 않게 잡는다."""
@@ -269,8 +308,12 @@ def stage_run(ws, script: Path, extra: list[str], *, backend=None, on_line=None,
              for i, a in enumerate(extra) if a == "--udid" or a.startswith("--udid=")]
     if given:
         lock_udid = given[-1]  # 기기를 직접 정해도 그 기기를 잡는다
+        if lock_udid.startswith("avd:") and backend is not None:
+            # 이름으로 적은 에뮬레이터는 시리얼로 바꿔, 같은 기기를 다른 이름으로 두 번 잡지 않게 한다
+            lock_udid = loopmod.resolve_device(backend, lock_udid[4:])["udid"]
+            extra = [*extra, "--udid", lock_udid]
     elif backend is not None:
-        lock_udid = loopmod.resolve_device(backend, None)["udid"]
+        lock_udid = _device_for(backend, script.parent)["udid"]
         extra = ["--udid", lock_udid, *extra]
     if lock_udid:
         lock = loopmod.DeviceLock(lock_udid, f"{script.stem} 스크립트")
@@ -284,7 +327,8 @@ def stage_run(ws, script: Path, extra: list[str], *, backend=None, on_line=None,
     try:
         with log.open("w", encoding="utf-8") as f:
             proc = subprocess.Popen([sys.executable, "-u", script.name, *extra], cwd=script.parent,
-                                    stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
+                                    stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True,
+                                    env=dict(os.environ, **({"SIMAP_UDID": lock_udid, "SIMAP_PLATFORM": platform_of(lock_udid)} if lock_udid else {})))
             if stop is not None:
                 stop["proc"] = proc
             pid_file.write_text(str(proc.pid), encoding="utf-8")

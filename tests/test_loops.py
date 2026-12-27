@@ -1336,3 +1336,19 @@ def test_Workspace는_SIMAP_DIR_환경변수의_폴더를_쓴다(tmp_path, monke
     monkeypatch.setenv("SIMAP_DIR", str(tmp_path / "env"))
     assert Workspace().root == (tmp_path / "env").resolve()
     assert Workspace(tmp_path / "arg").root == (tmp_path / "arg").resolve()
+
+
+def test_여러_대가_켜져_있으면_SIMAP_DEVICE가_기본_기기다(monkeypatch):
+    from simap.loops import resolve_device
+
+    class Two:
+        def devices(self):
+            return [{"udid": "A", "name": "폰", "os": "iOS 1", "booted": True},
+                    {"udid": "web:desktop", "name": "웹", "os": "Chrome", "booted": True}]
+
+    monkeypatch.delenv("SIMAP_DEVICE", raising=False)
+    with pytest.raises(SimapError, match="SIMAP_DEVICE"):
+        resolve_device(Two(), None)
+    monkeypatch.setenv("SIMAP_DEVICE", "web:desktop")
+    assert resolve_device(Two(), None)["udid"] == "web:desktop"
+    assert resolve_device(Two(), "A")["udid"] == "A"  # 직접 적은 것이 먼저

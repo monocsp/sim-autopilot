@@ -115,7 +115,7 @@ def pages_py(doc: dict) -> str:
         f"if XY.STAMP != {doc['stamp']!r}:",
         '    raise ImportError("coords.py와 pages.py가 서로 다른 지도에서 만들어졌습니다. 둘 다 다시 만드세요: "',
         '                      "simap auto coords, simap auto pages")',
-        "use(app=XY.APP, size=XY.SIZE)",
+        "use(app=XY.APP, size=XY.SIZE" + (f", platform={doc['platform']!r}" if doc.get("platform") in ("android", "web") else "") + ")",
     ]
     for s in doc["screens"]:
         out += ["", "", f"class {s['name']}(Page):",

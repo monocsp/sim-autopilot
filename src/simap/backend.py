@@ -196,6 +196,13 @@ class AxeBackend:
                 raise
         _run(["xcrun", "simctl", "bootstatus", udid], timeout=300)
 
+    def shutdown(self, udid: str) -> None:
+        try:
+            _run(["xcrun", "simctl", "shutdown", udid], timeout=120)
+        except SimapError as e:
+            if "current state: Shutdown" not in str(e):
+                raise
+
     # 앱
     def install(self, udid: str, app_path: str) -> str:
         path = Path(app_path).expanduser()
@@ -334,6 +341,9 @@ class MultiBackend:
 
     def boot(self, udid: str) -> None:
         self.of(udid).boot(udid)
+
+    def shutdown(self, udid: str) -> None:
+        self.of(udid).shutdown(udid)
 
     def install(self, udid: str, app_path: str) -> str:
         return self.of(udid).install(udid, app_path)

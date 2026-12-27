@@ -389,6 +389,14 @@ class WebBackend:
 
     def launch(self, udid: str, bundle: str) -> None:
         url = normalize_url(bundle)
+        # 새 탭으로 열린 것이 남아 있으면 다음 실행이 다른 탭에서 시작한다. 맨 앞 탭 하나만 남긴다
+        port = self._port(udid)
+        if port is not None:
+            for tab in [t for t in self._http(port, "/json/list") if t.get("type") == "page"][1:]:
+                try:
+                    self._http(port, f"/json/close/{tab['id']}")
+                except SimapError:
+                    pass
         page = self._page(udid)
         try:
             result = page.call("Page.navigate", url=url)
