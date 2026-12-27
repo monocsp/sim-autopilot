@@ -122,6 +122,9 @@ def is_loading(screen) -> bool:
 
 def system_prompt(screen):
     """시스템 권한 팝업이면 '허용 안 함' 버튼을 돌려준다. 앱이 띄운 창과 헷갈리지 않게 식별자로 확인한다."""
+    if (screen.app or "").endswith(".permissioncontroller"):  # 안드로이드: 권한 창은 시스템의 다른 패키지가 띄운다
+        deny = [el for el in screen.elements if el.type == "Button" and (el.id or "").startswith("permission_deny")]
+        return deny[0] if deny else None
     if not any(el.type == "Sheet" and (el.id or "").startswith("kTCCService") for el in screen.elements):
         return None
     for el in screen.elements:
@@ -367,7 +370,8 @@ class Explorer:
             screen = self.backend.screen(self.udid)
             deny = system_prompt(screen)
             if deny is not None:
-                asked = next((el.label for el in screen.elements if el.type == "Sheet" and el.label), "권한 요청")
+                asked = next((el.label for el in screen.elements
+                              if (el.type == "Sheet" or el.id == "permission_message") and el.label), "권한 요청")
                 self.permissions.append(asked)
                 self.on_event({"kind": "permission", "text": asked})
                 denied += 1

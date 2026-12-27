@@ -115,6 +115,8 @@ def android(tmp_path):
     if not APK.exists():
         pytest.skip("데모 앱이 없습니다. ./demo/android/build.sh를 먼저 실행하세요")
     serial = booted[0]["udid"]
+    # 권한을 거절한 기록까지 지우려고 데모 앱을 지웠다가 다시 깐다 (두 번 거절하면 권한 창이 더는 뜨지 않는다)
+    subprocess.run(backend._cmd("-s", serial, "uninstall", PACKAGE), capture_output=True, timeout=60)
     assert run(tmp_path, serial, "install", str(APK))["ok"]
     return serial
 
@@ -122,3 +124,7 @@ def android(tmp_path):
 def test_D01_안드로이드_버튼판을_찾아_조건까지_되풀이한다(android, tmp_path):
     automate(tmp_path, android, PACKAGE,
              {"tab": "Button", "score": "score_button", "cell": "cell_C4", "label": "score_label", "danger": "danger_count"})
+    doc = json.loads((tmp_path / ".simap" / "maps" / PACKAGE / "map.json").read_text(encoding="utf-8"))
+    assert doc["permissions"], "설정의 '알림 권한 요청'이 띄운 시스템 창을 거절하고 적어 둔다"
+    tree = run(tmp_path, android, "tree")
+    assert tree["screen"]["app"] == PACKAGE  # 권한 창에 머물러 있지 않다

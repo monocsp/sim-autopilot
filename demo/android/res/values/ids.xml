@@ -193,7 +193,7 @@
   <item type="id" name="save_disabled"/>
   <item type="id" name="score_button"/>
   <item type="id" name="score_label"/>
-  <item type="id" name="sheet_close"/>
+  <item type="id" name="sheet_close"/><item type="id" name="ask_permission"/>
   <item type="id" name="size_stepper"/>
   <item type="id" name="switch_sound"/>
 </resources>
