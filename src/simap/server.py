@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import os
 import tempfile
 import threading
 import time
@@ -56,6 +57,30 @@ class App:
         self.udid = device["udid"]
         return device
 
+    def apps(self) -> list[dict]:
+        """고를 수 있는 앱. 브라우저는 설치된 앱이 없으니, 지금 열린 주소와 플로우·지도에 적힌 주소를 준다."""
+        device = self.device()
+        found = [a for a in self.backend.apps(device["udid"]) if a["user"]]
+        if device.get("platform") == "web":
+            def key(url):  # 프로토콜이나 맨 끝의 /만 다른 주소는 같은 것으로 본다
+                try:
+                    return explore.app_key(url)
+                except SimapError:
+                    return url
+
+            known = {key(a["bundle"]) for a in found}
+            urls = [m.get("app") for m in explore.list_maps(self.ws)]
+            for name in self.ws.flow_names():
+                try:
+                    urls.append(self.ws.load_flow(name).app)
+                except SimapError:
+                    continue
+            for url in urls:
+                if url and ("/" in url or ":" in url) and key(url) not in known:
+                    known.add(key(url))
+                    found.append({"bundle": url, "name": url, "user": True})
+        return found
+
     def busy_with(self, udid: str) -> str | None:
         holder = loopmod.DeviceLock(udid, "").holder()
         return holder.get("owner") if holder else None
@@ -65,7 +90,9 @@ class App:
         devices = self.backend.devices()
         booted = [d for d in devices if d["booted"]]
         if self.udid not in [d["udid"] for d in booted]:
-            self.udid = booted[0]["udid"] if len(booted) == 1 else None
+            want = os.environ.get("SIMAP_DEVICE")  # 여러 대가 켜져 있을 때 처음 보여 줄 기기
+            first = [d for d in booted if want in (d["udid"], d["name"])] if want else []
+            self.udid = booted[0]["udid"] if len(booted) == 1 else first[0]["udid"] if len(first) == 1 else None
         flows = []
         for name in self.ws.flow_names():
             try:
@@ -512,7 +539,7 @@ def make_handler(app: App, port: int):
             if m == ("GET", "screen.png"):
                 return (app.screenshot(), "image/png")
             if m == ("GET", "apps"):
-                return {"apps": [a for a in app.backend.apps(app.device()["udid"]) if a["user"]]}
+                return {"apps": app.apps()}
             if m == ("POST", "act"):
                 return app.act(self._body())
             if m == ("POST", "match"):

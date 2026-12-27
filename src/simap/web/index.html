@@ -78,6 +78,12 @@ main { padding: 20px; max-width: 1240px; margin: 0 auto; }
 .phone { position: relative; border: 1px solid var(--line); border-radius: 22px; overflow: hidden; background: #000;
   touch-action: pan-y; user-select: none; }
 .phone img { display: block; width: 100%; height: auto; pointer-events: none; }
+body.wide .build { grid-template-columns: minmax(360px, 1.5fr) minmax(320px, 1fr); }
+body.wide .phone { border-radius: 8px; }
+body.wide .phone .empty { aspect-ratio: 1280 / 800; }
+.web-only, .not-ios { display: none; }
+body.platform-web .web-only { display: flex; }
+body:not(.platform-ios) .not-ios { display: inline-block; }
 .phone .empty { aspect-ratio: 402 / 874; display: grid; place-items: center; color: #d0d0d0; padding: 24px; text-align: center; }
 #overlay { position: absolute; inset: 0; }
 body.acting .phone { cursor: progress; }
@@ -310,7 +316,7 @@ details .body { display: grid; gap: 12px; margin-top: 10px; }
   </nav>
   <button id="words-open" class="quiet small" aria-expanded="false" aria-controls="words">용어 풀이</button>
   <span class="grow"></span>
-  <label for="device" style="margin:0">시뮬레이터</label>
+  <label for="device" style="margin:0">기기</label>
   <select id="device" name="device" autocomplete="off"></select>
 </header>
 <div id="words" hidden>
@@ -337,8 +343,8 @@ details .body { display: grid; gap: 12px; margin-top: 10px; }
       <p id="rec-note" class="small" hidden>기기는 움직이지만 스텝은 추가되지 않습니다. 시작 화면까지 이동할 때 쓰세요.</p>
       <div class="phone-wrap">
         <div class="phone" id="phone">
-          <img id="shot" alt="시뮬레이터 화면" hidden>
-          <div class="empty" id="shot-empty">시뮬레이터 화면을 불러오는 중…</div>
+          <img id="shot" alt="기기 화면" hidden>
+          <div class="empty" id="shot-empty">기기 화면을 불러오는 중…</div>
           <div id="overlay" role="group" aria-label="화면 요소. 화살표 키로 옮기고 Enter로 고릅니다"></div>
         </div>
         <div class="popover" id="popover" hidden></div>
@@ -351,6 +357,7 @@ details .body { display: grid; gap: 12px; margin-top: 10px; }
           <button data-swipe="left" aria-label="왼쪽으로 스와이프">←</button>
           <button data-swipe="right" aria-label="오른쪽으로 스와이프">→</button>
           <button id="home">홈 버튼</button>
+          <button id="back" class="not-ios" title="안드로이드의 뒤로 버튼, 브라우저의 뒤로 가기">뒤로</button>
           <button id="enter" title="키보드의 엔터(이동, 검색) 키">엔터 키</button>
         </div>
         <form class="row" id="type-form">
@@ -378,6 +385,10 @@ details .body { display: grid; gap: 12px; margin-top: 10px; }
             <select id="flow-app" name="flow-app" autocomplete="off" class="grow"></select>
             <button id="add-launch" title="앱을 껐다 켜는 스텝을 1번에 넣습니다. 매번 같은 화면에서 시작하게 됩니다">앱 실행을 맨 앞에 추가</button>
           </div>
+          <form class="row web-only url-add" data-for="flow-app" style="margin-top:6px">
+            <input type="text" name="url" autocomplete="off" class="grow" placeholder="열 주소. 예: example.com/page" aria-label="열 주소">
+            <button>주소 열기</button>
+          </form>
         </div>
       </div>
 
@@ -430,6 +441,10 @@ details .body { display: grid; gap: 12px; margin-top: 10px; }
       <div>
         <label for="map-app">앱</label>
         <select id="map-app" name="map-app" autocomplete="off"></select>
+        <form class="row web-only url-add" data-for="map-app" style="margin-top:6px">
+          <input type="text" name="url" autocomplete="off" class="grow" placeholder="탐색할 주소. 예: example.com/page" aria-label="탐색할 주소">
+          <button>주소 넣기</button>
+        </form>
       </div>
       <button class="primary" id="map-go">탐색 시작</button>
     </div>
@@ -741,12 +756,17 @@ function renderHeader() {
     dev.dataset.key = want;
     dev.replaceChildren(
       ...(st.device ? [] : [h("option", { value: "" }, booted.length ? "기기를 고르세요" : "켜진 기기 없음. 골라서 켜기")]),
-      h("optgroup", { label: "켜져 있음" }, booted.map((d) => h("option", { value: d.udid }, `${d.name} · ${d.os}`))),
+      h("optgroup", { label: "켜져 있음" }, booted.map((d) => h("option", { value: d.udid }, `${PLATFORM[d.platform] || ""}${d.name} · ${d.os}`))),
       h("optgroup", { label: "꺼져 있음 (고르면 켭니다)" },
-        st.devices.filter((d) => !d.booted).map((d) => h("option", { value: d.udid }, `${d.name} · ${d.os}`))),
+        st.devices.filter((d) => !d.booted).map((d) => h("option", { value: d.udid }, `${PLATFORM[d.platform] || ""}${d.name} · ${d.os}`))),
     );
     dev.value = st.device || "";
   }
+  const platform = platformOf();
+  document.body.classList.toggle("platform-ios", platform === "ios");
+  document.body.classList.toggle("platform-android", platform === "android");
+  document.body.classList.toggle("platform-web", platform === "web");
+  document.body.classList.toggle("wide", st.device === "web:desktop");
   const liveLoop = st.loops.find((l) => l.run && ACTIVE.includes(l.run.status) && l.name === st.busy);
   const count = liveLoop ? ` (${liveLoop.run.ok + liveLoop.run.failed}${liveLoop.run.times ? "/" + liveLoop.run.times : ""}회 끝남)` : "";
   const text = st.loops_error ? st.loops_error
@@ -760,8 +780,8 @@ function renderHeader() {
   if (!st.device && S.view === "build") {
     $("shot").hidden = true; $("shot-empty").hidden = false; $("overlay").replaceChildren(); overlayKey = "";
     $("shot-empty").textContent = booted.length
-      ? "켜진 시뮬레이터가 여러 대입니다. 오른쪽 위에서 쓸 기기를 고르세요."
-      : "켜진 시뮬레이터가 없습니다. 오른쪽 위에서 기기를 고르면 켭니다.";
+      ? "켜진 기기가 여러 대입니다. 오른쪽 위에서 쓸 기기를 고르세요."
+      : "켜진 기기가 없습니다. 오른쪽 위에서 기기를 고르면 켭니다.";
   }
 }
 $("banner-go").onclick = () => show("loops");
@@ -770,7 +790,7 @@ $("unlock").onclick = () => busy($("unlock"), "푸는 중…", async () => {
 });
 $("device").addEventListener("change", async (e) => {
   if (!e.target.value) return;
-  toast("시뮬레이터를 준비하는 중… 꺼져 있었다면 1분쯤 걸립니다", false, true);
+  toast("기기를 준비하는 중… 꺼져 있었다면 1분쯤 걸립니다", false, true);
   try { await api("POST", "device", { udid: e.target.value }); await refreshState(); await refreshScreen(); loadApps(); toast("준비됐습니다"); }
   catch (err) { fail(err); }
 });
@@ -976,6 +996,20 @@ function setActing(on) {
 }
 document.querySelectorAll("[data-swipe]").forEach((b) => { b.onclick = () => perform({ do: "swipe", direction: b.dataset.swipe }); });
 $("home").onclick = () => perform({ do: "press", button: "home" });
+$("back").onclick = () => perform({ do: "press", button: "back" });
+// 브라우저에는 설치된 앱 목록이 없으니, 주소를 적어 앱 목록에 더한다
+const platformOf = () => ((S.state && S.state.devices.find((d) => d.udid === S.state.device)) || {}).platform || "ios";
+const PLATFORM = { ios: "", android: "안드로이드 · ", web: "웹 · " };
+document.querySelectorAll("form.url-add").forEach((form) => form.addEventListener("submit", async (e) => {
+  e.preventDefault();
+  const url = form.elements.url.value.trim(), pick = $(form.dataset.for);
+  if (!url) return;
+  if (![...pick.options].some((o) => o.value === url)) pick.append(h("option", { value: url }, url));
+  pick.value = url;
+  pick.dispatchEvent(new Event("change", { bubbles: true }));
+  form.elements.url.value = "";
+  if (form.dataset.for === "flow-app") { try { await perform({ do: "launch", app: url }); } catch (err) { fail(err); } }
+}));
 $("enter").onclick = () => perform({ do: "press", button: "enter" });
 $("type-form").addEventListener("submit", async (e) => {
   e.preventDefault();
@@ -1254,7 +1288,7 @@ function stepEditor(step, i) {
     rows.push(pair("seconds", "걸리는 시간(초)", num("seconds", step.seconds)));
   }
   if (kind === "launch" || kind === "terminate") rows.push(pair("app", "앱 번들 ID", text("app", step.app, "비우면 위에서 고른 앱")));
-  if (kind === "press") rows.push(pair("button", "버튼", pick("button", step.button, [["home", "홈 버튼"], ["lock", "잠금 버튼"], ["side-button", "측면 버튼"], ["siri", "Siri 버튼"],
+  if (kind === "press") rows.push(pair("button", "버튼", pick("button", step.button, [["home", "홈 버튼"], ["back", "뒤로 (안드로이드·웹)"], ["recent", "최근 앱 (안드로이드)"], ["reload", "새로 고침 (웹)"], ["lock", "잠금 버튼"], ["side-button", "측면 버튼 (iOS)"], ["siri", "Siri 버튼 (iOS)"],
     ["enter", "엔터 키"], ["backspace", "지우기 키"], ["escape", "Esc 키"], ["tab", "탭 키"]])));
   if (kind === "screenshot") rows.push(pair("name", "파일 이름", text("name", step.name, "비우면 스텝 번호")));
   const val = (name) => document.getElementById(id(name))?.value;
@@ -1512,7 +1546,7 @@ function span(ts) {
 function deviceName(spec) {
   if (!spec) {
     const now = S.state.devices.find((x) => x.udid === S.state.device);
-    return now ? `${now.name} · ${now.os}` : "위에서 고른 시뮬레이터";
+    return now ? `${now.name} · ${now.os}` : "위에서 고른 기기";
   }
   const d = S.state.devices.find((x) => x.udid === spec || x.name === spec);
   return d ? `${d.name} · ${d.os}` : spec;
