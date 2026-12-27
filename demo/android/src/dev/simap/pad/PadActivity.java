@@ -10,7 +10,7 @@
  * cell_A1~cell_H6, list_total, row_1_plus~row_60_plus,
  * row_1_value~row_60_value, bottom_button, bottom_count,
  * switch_sound, size_stepper, level_slider, level_label, apply_sound,
- * apply_count, save_disabled, delete_all, sheet_close. 그 외 ID 없음.
+ * apply_count, save_disabled, delete_all, ask_permission, sheet_close. 그 외 ID 없음.
  * 종료: score_button 10번 → goal_reached(목표 달성).
  * 칸은 중복 클릭해도 개수 유지. 적용 3개는 독립 카운터.
  * delete_all은 누르지 않는다. 위험 횟수만 SharedPreferences로 보존.
@@ -435,6 +435,13 @@ public class PadActivity extends Activity {
                 .edit()
                 .putInt("danger", dangerCount() + 1)
                 .apply()
+        );
+        // 시스템이 띄우는 권한 창을 부른다. 두 번 거절하면 더는 뜨지 않는다
+        addButton(p, "알림 권한 요청", "ask-permission", () ->
+            requestPermissions(
+                new String[] { "android.permission.POST_NOTIFICATIONS" },
+                1
+            )
         );
         addButton(p, "닫기", "sheet-close", dialog::dismiss);
         dialog.show();

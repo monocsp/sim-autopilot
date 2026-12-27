@@ -624,3 +624,19 @@ def test_앱을_폴더_이름으로_바꾼다():
         except SimapError:
             continue
         assert "/" not in key and key not in (".", "..") and not key.startswith(".")
+
+
+def test_안드로이드의_권한_창은_패키지와_버튼_id로_알아본다():
+    from simap.backend import Element, Screen
+
+    def screen(app, *els):
+        return Screen(1080, 2400, tuple(els), app)
+
+    message = Element("StaticText", "permission_message", "Allow 앱 to send you notifications?", None, 0, 0, 10, 10, True)
+    allow = Element("Button", "permission_allow_button", "Allow", None, 0, 20, 10, 10, True)
+    deny = Element("Button", "permission_deny_button", "Don’t allow", None, 0, 40, 10, 10, True)
+    assert explore.system_prompt(screen("com.google.android.permissioncontroller", message, allow, deny)) == deny
+    assert explore.system_prompt(screen("com.android.permissioncontroller", allow, deny)) == deny
+    # 앱이 같은 id의 버튼을 가졌어도 시스템 창이 아니면 건드리지 않는다
+    assert explore.system_prompt(screen("dev.simap.pad", message, allow, deny)) is None
+    assert explore.system_prompt(screen("com.google.android.permissioncontroller", allow)) is None
