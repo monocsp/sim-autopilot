@@ -494,7 +494,7 @@ def test_기기_지정이_없고_켜진_기기가_1대면_그_기기를_고른�
 
 def test_기기_지정이_없고_켜진_기기가_없으면_오류다():
     backend = devices_backend(("A", "Phone A", False), ("B", "Phone B", False))
-    with pytest.raises(SimapError, match="켜져 있는 시뮬레이터가 없습니다"):
+    with pytest.raises(SimapError, match="켜져 있는 기기가 없습니다"):
         resolve_device(backend, None)
 
 
@@ -517,7 +517,7 @@ def test_이름이나_UDID로_기기를_지정한다(spec, udid):
 
 def test_없는_기기를_지정하면_오류다():
     backend = devices_backend(("A", "Phone A", True))
-    with pytest.raises(SimapError, match="'Phone Z' 시뮬레이터가 없습니다"):
+    with pytest.raises(SimapError, match="'Phone Z' 기기가 없습니다"):
         resolve_device(backend, "Phone Z")
 
 
