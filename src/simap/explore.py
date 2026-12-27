@@ -841,10 +841,25 @@ def maps_dir(ws) -> Path:
     return ws.runs_dir.parent / "maps"
 
 
+def app_key(app: str) -> str:
+    """앱을 폴더 이름으로 쓸 수 있는 글자로 바꾼다. 번들 ID는 그대로, 웹 주소는 프로토콜을 떼고 나머지를 _로 잇는다.
+
+    `a/b`와 `a_b`처럼 글자를 바꾸면 같아지는 주소가 한 폴더를 쓰지 않게, 주소로 만든 짧은 해시를 뒤에 붙인다.
+    프로토콜, 맨 끝의 /, # 뒤는 같은 앱으로 본다.
+    """
+    app = (app or "").strip()
+    if re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._-]*", app):
+        return app
+    if "/" in app or ":" in app:  # 웹 주소
+        whole = re.sub(r"^[a-z]+://", "", app).split("#", 1)[0].rstrip("/")
+        key = re.sub(r"[^A-Za-z0-9.-]+", "_", whole.split("?", 1)[0]).strip("_.")
+        if key:
+            return f"{key[:60]}-{hashlib.sha1(whole.encode()).hexdigest()[:8]}"
+    raise SimapError("앱은 번들 ID나 웹 주소로 적습니다. 예: com.example.app, example.com/page")
+
+
 def map_dir(ws, app: str) -> Path:
-    if not re.fullmatch(r"[A-Za-z0-9._-]+", app or ""):
-        raise SimapError("앱은 번들 ID로 적습니다. 예: com.example.app")
-    return maps_dir(ws) / app
+    return maps_dir(ws) / app_key(app)
 
 
 def list_maps(ws) -> list[dict]:

@@ -1,6 +1,7 @@
 """화면 탐색: 가짜 앱(화면과 이동 규칙을 표로 적은 것)으로 탐색기의 규칙을 확인한다."""
 
 import json
+import re
 
 import pytest
 
@@ -600,3 +601,26 @@ def test_모양이_같은_화면의_버튼은_처음_본_화면의_결과를_미
     assert pear["뒤로"]["result"] == found["상점"]["id"], "뒤로는 이 화면에 온 곳으로 돌아간다"
     assert all(a["result"] not in ("alike", "pending") for a in found["배"]["actions"])
     assert all(a.get("frame") for a in found["배"]["actions"]), "자리는 이 화면에서 읽은 것이다"
+
+
+def test_앱을_폴더_이름으로_바꾼다():
+    from simap.explore import app_key
+
+    assert app_key("com.example.app") == "com.example.app"  # 번들 ID와 패키지 이름은 그대로
+    web = app_key("127.0.0.1:8799/pad/")
+    assert re.fullmatch(r"127\.0\.0\.1_8799_pad-[0-9a-f]{8}", web)
+    # 프로토콜, 맨 끝의 /, # 뒤는 같은 앱
+    assert app_key("http://127.0.0.1:8799/pad") == app_key("https://127.0.0.1:8799/pad/#top") == web
+    # 글자를 바꾸면 같아지는 주소, 쿼리만 다른 주소, 길어서 잘리는 주소는 서로 다른 폴더
+    assert app_key("example.com/a/b") != app_key("example.com/a_b")
+    assert app_key("example.com/a?x=1") != app_key("example.com/a?x=2")
+    assert app_key("example.com/" + "a" * 90 + "1") != app_key("example.com/" + "a" * 90 + "2")
+    for bad in ("", "..", "../..", "://", "a b"):
+        with pytest.raises(SimapError):
+            app_key(bad)
+    for odd in ("../../etc/passwd", "x/../../y", "a:b/..", "/"):
+        try:
+            key = app_key(odd)
+        except SimapError:
+            continue
+        assert "/" not in key and key not in (".", "..") and not key.startswith(".")

@@ -156,3 +156,26 @@ def test_MultiBackend는_기기의_플랫폼_백엔드로_넘기고_목록은_�
     multi.tap("B4B22C9E-8B6B-4CEF-BE17-A2CFC477EAEE", 1, 2)
     assert android.calls == [("tap", "emulator-5554", 10, 20)]
     assert ios.calls == [("tap", "B4B22C9E-8B6B-4CEF-BE17-A2CFC477EAEE", 1, 2)]
+
+
+def test_대화상자가_떠도_화면_크기는_기기의_크기다(fake):
+    b, _, r = fake
+    dialog = ('<hierarchy rotation="0"><node class="android.widget.FrameLayout" package="p" bounds="[42,640][1038,1917]">'
+              '<node class="android.widget.Button" text="닫기" clickable="true" bounds="[42,1717][1038,1833]"/></node></hierarchy>')
+    r[('/adb', '-s', 'S', 'exec-out', 'uiautomator', 'dump', '/dev/tty')] = dialog
+    r[('/adb', '-s', 'S', 'shell', 'wm size')] = 'Physical size: 1080x2400\n'
+    screen = b.screen('S')
+    assert (screen.w, screen.h) == (1080, 2400)
+    assert screen.elements[-1].center == (540.0, 1775.0)
+    r[('/adb', '-s', 'S', 'exec-out', 'uiautomator', 'dump', '/dev/tty')] = dialog.replace('rotation="0"', 'rotation="1"')
+    assert (b.screen('S').w, b.screen('S').h) == (2400, 1080)  # 가로로 돌린 화면
+
+
+def test_서명이_다른_앱이_깔려_있으면_지우라고_알린다(fake, tmp_path):
+    b, _, r = fake
+    apk = tmp_path / 'a.apk'
+    apk.write_bytes(b'x')
+    r[('/adb', '-s', 'S', 'install', '-r', str(apk))] = SimapError(
+        'adb: failed to install a.apk: Failure [INSTALL_FAILED_UPDATE_INCOMPATIBLE: signatures do not match]')
+    with pytest.raises(SimapError, match='서명이 다른'):
+        b.install('S', str(apk))

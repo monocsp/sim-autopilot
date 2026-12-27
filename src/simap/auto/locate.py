@@ -135,7 +135,7 @@ def build(doc: dict) -> dict:
     count = lambda kind: sum(1 for s in screens for p in s["points"] if p["kind"] == kind)  # noqa: E731
     stamp = hashlib.sha1(json.dumps([doc["app"], w, h, screens], ensure_ascii=False, sort_keys=True).encode()).hexdigest()[:12]
     return {
-        "version": VERSION, "stamp": stamp, "unit": "pt", "app": doc["app"], "size": [w, h], "complete": not doc.get("partial") and not count("untried"),
+        "platform": platform_of(doc), "version": VERSION, "stamp": stamp, "unit": "pt", "app": doc["app"], "size": [w, h], "complete": not doc.get("partial") and not count("untried"),
         "stats": {"screens": len(screens), "points": sum(len(s["points"]) for s in screens),
                   "go": count("go"), "stay": count("stay"), "skip": count("skip"), "untried": count("untried"),
                   "alike": count("alike"),
@@ -144,3 +144,16 @@ def build(doc: dict) -> dict:
                   "no_frame": missing},
         "screens": screens,
     }
+
+
+def platform_of(doc):
+    device = doc.get("device") or {}
+    if isinstance(device, str):
+        device = {"udid": device}
+    explicit = doc.get("platform") or device.get("platform")
+    if explicit:
+        return explicit
+    udid = device.get("udid") or doc.get("udid")
+    if udid:
+        return "web" if udid.startswith("web:") else "ios" if re.fullmatch(r"[0-9a-fA-F]{8}(?:-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}", udid) else "android"
+    return "web" if any(c in (doc.get("app") or "") for c in "/:") else "ios"

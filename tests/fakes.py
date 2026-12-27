@@ -48,6 +48,12 @@ class FakeBackend:
             if d["udid"] == udid:
                 d["booted"] = True
 
+    def shutdown(self, udid):
+        self.calls.append(("shutdown", udid))
+        for d in self.device_list:
+            if d["udid"] == udid:
+                d["booted"] = False
+
     def install(self, udid, app_path):
         self.calls.append(("install", udid, app_path))
         return "dev.fake.app"

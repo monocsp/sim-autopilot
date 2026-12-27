@@ -15,6 +15,7 @@
 from __future__ import annotations
 
 import json
+import re
 import os
 import secrets
 import subprocess
@@ -331,13 +332,14 @@ def resolve_device(backend, spec: str | None) -> dict:
     """기기 이름이나 UDID를 실제 기기로 바꾼다. 비워 두면 켜져 있는 기기 하나를 고른다."""
     devices = backend.devices()
     booted = [d for d in devices if d["booted"]]
+    spec = spec or os.environ.get("SIMAP_DEVICE")  # 여러 대를 켜 두고 쓸 때 기본 기기를 정해 두는 길
     if not spec:
         if len(booted) == 1:
             return booted[0]
         if not booted:
             raise SimapError("켜져 있는 기기가 없습니다. `simap devices`로 목록을 보고 `--device`로 고르세요")
         names = ", ".join(f"{d['name']} ({d['os']})" for d in booted)
-        raise SimapError(f"켜져 있는 기기가 여러 대입니다. `--device`로 하나를 고르세요: {names}")
+        raise SimapError(f"켜져 있는 기기가 여러 대입니다. `--device`나 환경 변수 SIMAP_DEVICE로 하나를 고르세요: {names}")
     matches = [d for d in devices if d["udid"] == spec] or [d for d in devices if d["name"] == spec]
     if not matches:
         raise SimapError(f"'{spec}' 기기가 없습니다. `simap devices`로 목록을 확인하세요")
@@ -356,7 +358,7 @@ class DeviceLock:
     """한 기기에서 실행 하나만 돌도록 막는다."""
 
     def __init__(self, udid: str, owner: str):
-        self.path = LOCKS_DIR / f"{udid}.lock"
+        self.path = LOCKS_DIR / f"{re.sub(r'[^A-Za-z0-9_.-]', '_', udid)}.lock"
         self.owner = owner
 
     def holder(self) -> dict | None:

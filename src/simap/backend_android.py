@@ -72,6 +72,7 @@ class AndroidBackend:
     def __init__(self, adb=None, emulator=None):
         self._adb = adb or _find('adb', 'SIMAP_ADB', 'platform-tools/adb')
         self._emulator = emulator or _find('emulator', 'SIMAP_EMULATOR', 'emulator/emulator')
+        self._known, self._avds = {}, None
 
     def _cmd(self, *args):
         if not self._adb:
@@ -98,16 +99,22 @@ class AndroidBackend:
             if len(cols) < 2 or cols[1] != 'device':
                 continue
             serial = cols[0]
-            name = self._shell(serial, 'getprop', 'ro.product.model').strip()
-            if serial.startswith('emulator-'):
-                try:
-                    name = _run(self._cmd('-s', serial, 'emu', 'avd', 'name')).splitlines()[0]
-                except SimapError:
-                    name = self._shell(serial, 'getprop', 'ro.boot.qemu.avd_name').strip() or name
-            version = self._shell(serial, 'getprop', 'ro.build.version.release').strip()
+            # 목록을 자주 물어도 느려지지 않게 이름과 버전은 잠깐 기억한다. 같은 시리얼로 다른 기기가 켜질 수 있어 오래 두지 않는다
+            if serial not in self._known or time.monotonic() - self._known[serial][2] > 15:
+                name = self._shell(serial, 'getprop', 'ro.product.model').strip()
+                if serial.startswith('emulator-'):
+                    try:
+                        name = _run(self._cmd('-s', serial, 'emu', 'avd', 'name')).splitlines()[0]
+                    except SimapError:
+                        name = self._shell(serial, 'getprop', 'ro.boot.qemu.avd_name').strip() or name
+                self._known[serial] = (name, self._shell(serial, 'getprop', 'ro.build.version.release').strip(), time.monotonic())
+            name, version, _ = self._known[serial]
             out.append(dict(udid=serial, name=name, os=f'Android {version}', booted=True, platform='android'))
+        self._known = {k: v for k, v in self._known.items() if any(d['udid'] == k for d in out)}
         if self._emulator:
-            for name in _run([self._emulator, '-list-avds']).splitlines():
+            if self._avds is None or time.monotonic() - self._avds[0] > 30:
+                self._avds = (time.monotonic(), _run([self._emulator, '-list-avds']).splitlines())
+            for name in self._avds[1]:
                 if name and not any(d['name'] == name for d in out):
                     out.append(dict(udid='avd:' + name, name=name, os='Android', booted=False, platform='android'))
         return out
@@ -133,6 +140,13 @@ class AndroidBackend:
             time.sleep(1)
         raise SimapError('Android 부팅이 180초 안에 끝나지 않았습니다')
 
+    def shutdown(self, udid):
+        serial = self._serial(udid)
+        if not serial.startswith('emulator-'):
+            raise SimapError('에뮬레이터만 끌 수 있습니다. 케이블로 이은 기기는 직접 끄세요')
+        _run(self._cmd('-s', serial, 'emu', 'kill'))
+        self._known.pop(serial, None)
+
     def apps(self, udid):
         users = set(self._shell(udid, 'pm', 'list', 'packages', '-3').replace('package:', '').split())
         raw = self._shell(udid, 'cmd', 'package', 'query-activities', '--brief', '-a', 'android.intent.action.MAIN', '-c', 'android.intent.category.LAUNCHER')
@@ -145,7 +159,13 @@ class AndroidBackend:
             raise SimapError(f'APK 파일이 없습니다: {path}')
         serial = self._serial(udid)
         remote = '/data/local/tmp/simap-' + uuid.uuid4().hex + '.apk'
-        _run(self._cmd('-s', serial, 'install', '-r', str(path)), timeout=300)
+        try:
+            _run(self._cmd('-s', serial, 'install', '-r', str(path)), timeout=300)
+        except SimapError as e:
+            if 'INSTALL_FAILED_UPDATE_INCOMPATIBLE' in str(e):
+                raise SimapError('서명이 다른 같은 앱이 이미 깔려 있어 덮어쓸 수 없습니다. 깔린 앱을 지운 뒤 다시 설치하세요 '
+                                 '(adb uninstall 패키지이름. 앱의 데이터도 지워집니다)') from e
+            raise
         # 설치된 APK 경로와 파일 내용을 비교해 재설치도 정확히 식별한다(추가 SDK 도구 불필요).
         _run(self._cmd('-s', serial, 'push', str(path), remote))
         try:
@@ -185,13 +205,17 @@ class AndroidBackend:
                     remote = '/sdcard/simap-' + uuid.uuid4().hex + '.xml'
                     try:
                         self._shell(serial, 'uiautomator', 'dump', remote)
-                        screen = parse_android_tree(self._shell(serial, 'cat', remote))
+                        raw = self._shell(serial, 'cat', remote)
+                        screen = parse_android_tree(raw)
                     finally:
                         self._shell(serial, 'rm', '-f', remote)
-                if not screen.w or not screen.h:
-                    sizes = re.findall(r'(\d+)x(\d+)', self._shell(serial, 'wm', 'size'))
-                    if sizes:
-                        screen = replace(screen, w=int(sizes[-1][0]), h=int(sizes[-1][1]))
+                # 대화상자가 떠 있으면 맨 위 노드가 그 창 크기라, 화면 크기는 기기에 묻는다
+                sizes = re.findall(r'(\d+)x(\d+)', self._shell(serial, 'wm', 'size'))
+                if sizes:  # 해상도를 바꿔 둔 기기는 마지막 줄(Override size)이 지금 크기다
+                    w, h = int(sizes[-1][0]), int(sizes[-1][1])
+                    if re.search(r'<hierarchy[^>]*rotation="[13]"', raw):
+                        w, h = h, w
+                    screen = replace(screen, w=w, h=h)
                 return screen
             except SimapError:
                 if attempt == 2:

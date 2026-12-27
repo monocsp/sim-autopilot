@@ -77,7 +77,7 @@ def test_인자_없이_실행하면_도움말을_찍고_0(cli, backend):
     r = cli()
     assert r.code == 0
     assert r.out.startswith("usage: simap")
-    assert "iOS 시뮬레이터에서 탭·스와이프를 스크립트로 반복 실행합니다." in r.out
+    assert "웹 브라우저에서 탭·스와이프를 스크립트로 반복 실행합니다." in " ".join(r.out.split())
     for command in ("setup", "ui", "run", "loop", "start", "stop", "status"):
         assert re.search(rf"^\s+{command}\s", r.out, re.M), command
     assert r.err == ""
@@ -963,6 +963,12 @@ def test_apps와_boot(cli, backend):
     assert r.code == 0
     assert ("boot", "FAKE-0002") in backend.calls
     assert r.out.strip() == "Fake Phone 2 (iOS 27.0) 켜짐"
+    r = cli("shutdown", "Fake Phone 2")
+    assert r.code == 0 and r.out.strip() == "Fake Phone 2 (iOS 27.0) 꺼짐"
+    assert ("shutdown", "FAKE-0002") in backend.calls
+    r = cli("shutdown", "Fake Phone 2")
+    assert r.code == 0 and "이미 꺼져 있음" in r.out
+    assert backend.calls.count(("shutdown", "FAKE-0002")) == 1
 
 
 # 9. _selector_arg ---------------------------------------------------------

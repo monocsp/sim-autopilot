@@ -11,6 +11,8 @@ from pathlib import Path
 
 import pytest
 
+from simap.errors import SimapError
+
 from simap import auto_cli
 
 from fakes import UDID
@@ -210,7 +212,7 @@ def sim(pages, monkeypatch):
     fake = FakeSim(app, mod)
     monkeypatch.setattr(mod, "_run", fake)
     monkeypatch.setattr(mod.time, "sleep", lambda s: None)
-    mod._cfg.update(udid=UDID, axe="axe", timeout=0.05, quiet=True)
+    mod._cfg.update(platform="ios", udid=UDID, axe="axe", timeout=0.05, quiet=True)
     assert run["_cfg"] is mod._cfg
     return pages, app, fake
 
@@ -896,3 +898,68 @@ def test_조건_없는_tap은_위험한_버튼의_근처와_지금_보이는_자
     simrun.tap(30, 30)
     simrun.tap(150, 320, force=True)
     assert sent == [(30, 30), (150, 320)]
+
+
+def test_standalone_platform_parsers_and_inputs(monkeypatch):
+    from dataclasses import asdict
+    from simap.auto import simrun as r
+    from simap.backend_android import parse_android_tree
+    from simap.backend_web import parse_web_tree, READ_JS
+    xml = '<hierarchy><node bounds="[0,0][400,800]" class="android.widget.Button" resource-id="app:id/go_now" text="Go" enabled="true"/></hierarchy>'
+    data = dict(w=400, h=800, elements=[dict(type='Button', id='go_now', label='Go', x=0, y=0, w=400, h=800)])
+    assert [asdict(e) for e in r.parse_android_tree(xml).elements] == [asdict(e) for e in parse_android_tree(xml).elements]
+    assert [asdict(e) for e in r.parse_web_tree(data).elements] == [asdict(e) for e in parse_web_tree(data).elements]
+    assert r.READ_JS == READ_JS
+    monkeypatch.setattr(r, '_cfg', dict(r._cfg, platform='android', udid='emulator-5554', size=None, settle=0, quiet=True))
+    calls = []
+    monkeypatch.setenv('SIMAP_ADB', 'adb')
+    monkeypatch.setattr(r, '_run', lambda cmd, **kw: calls.append(cmd) or xml)
+    assert r.visible(id='go_now')
+    r.press(r.Button((200, 400), id='go_now'))
+    assert calls[-1] == ['adb', '-s', 'emulator-5554', 'shell', 'input tap 200 400']
+    r.use(platform='web', udid='web:desktop')
+    class PageSocket:
+        def call(self, method, **params):
+            calls.append((method, params))
+        def close(self):
+            pass
+    monkeypatch.setattr(r.WebBackend, '_page', lambda *args: PageSocket())
+    calls.clear()
+    r._send_tap(20, 30)
+    assert [p['type'] for m, p in calls] == ['mouseMoved', 'mousePressed', 'mouseReleased']
+    calls.clear()
+    r.swipe(20, 300, 20, 100)
+    assert calls[0][1]['deltaY'] == 200
+
+
+def test_platform_codegen_and_names():
+    from simap.auto import locate, scriptgen
+    assert locate.ident('go_now') == 'go_now'
+    assert locate.ident('http://localhost:8799/pad/').isidentifier()
+    base = dict(version=1, app='dev.simap.pad', size=[400, 800], steps=[dict(do='launch')], loop=dict(times=1))
+    ios = scriptgen.script_py(base)
+    assert ios == scriptgen.script_py(dict(base, platform='ios'))
+    for platform in ('android', 'web'):
+        code = scriptgen.script_py(dict(base, platform=platform))
+        assert f'platform={platform!r}' in code
+        compile(code, '<generated>', 'exec')
+
+
+def test_스크립트를_돌릴_기기는_정해_둔_것_켰던_것_같은_종류_순으로_고른다(tmp_path, monkeypatch):
+    from simap import auto_cli
+
+    class Three:
+        def devices(self):
+            return [{"udid": "IOS", "name": "폰", "os": "iOS", "booted": True, "platform": "ios"},
+                    {"udid": "emulator-5554", "name": "픽셀", "os": "Android", "booted": True, "platform": "android"},
+                    {"udid": "web:desktop", "name": "웹", "os": "Chrome", "booted": True, "platform": "web"}]
+
+    monkeypatch.delenv("SIMAP_DEVICE", raising=False)
+    with pytest.raises(SimapError):
+        auto_cli._device_for(Three(), tmp_path)  # 아는 것이 없으면 고르라고 한다
+    (tmp_path / "coords.json").write_text(json.dumps({"platform": "web"}), encoding="utf-8")
+    assert auto_cli._device_for(Three(), tmp_path)["udid"] == "web:desktop"
+    (tmp_path / "launch.json").write_text(json.dumps({"device": {"udid": "emulator-5554"}}), encoding="utf-8")
+    assert auto_cli._device_for(Three(), tmp_path)["udid"] == "emulator-5554"
+    monkeypatch.setenv("SIMAP_DEVICE", "IOS")
+    assert auto_cli._device_for(Three(), tmp_path)["udid"] == "IOS"

@@ -106,6 +106,7 @@ def script_py(doc: dict) -> str:
     if doc.get("version") not in (1,):
         raise ScriptError(f"trace 문서의 버전({doc.get('version')})을 읽을 수 없습니다. 좌표를 다시 재세요")
     app, size, loop = doc.get("app"), doc.get("size"), doc.get("loop") or {}
+    platform = f", platform={doc['platform']!r}" if doc.get("platform") in ("android", "web") else ""
     until = loop.get("until")
     if not until and loop.get("times") is None and loop.get("minutes") is None:
         raise ScriptError("끝나는 조건이 없습니다. 횟수(--times), 시간(--max-minutes), 화면 조건(--until-visible 등) 가운데 하나는 주세요")
@@ -173,7 +174,7 @@ def script_py(doc: dict) -> str:
         "        p.error('--times는 1 이상이어야 합니다')",
         "    if a.minutes is not None and a.minutes <= 0:",
         "        p.error('--minutes는 0보다 커야 합니다')",
-        f"    use(app=APP, size=SIZE, udid=a.udid, follow=not a.strict{timeout})",
+        f"    use(app=APP, size=SIZE, udid=a.udid, follow=not a.strict{timeout}{platform})",
         f"    return loop(once, until={'done' if until else 'None'}, times=a.times, minutes=a.minutes, pause=a.pause,",
         f"                keep_going=a.keep_going{goal})",
         "",

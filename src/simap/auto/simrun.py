@@ -1,7 +1,7 @@
-"""좌표로 iOS 시뮬레이터를 조작하는 작은 실행기.
+"""좌표로 iOS·Android·웹을 조작하는 독립 실행기.
 
 simap이 만든 좌표 코드(coords.py, pages.py, 스크립트)가 이 파일 하나만 불러 쓴다. 파이썬 표준
-라이브러리와 AXe(`axe`), `xcrun simctl`만 있으면 돌고, simap 패키지는 필요 없다. LLM도 쓰지 않는다.
+라이브러리와 플랫폼별 도구(AXe/simctl, adb, Chrome CDP)로 돌고, simap 패키지는 필요 없다.
 
     from simrun import *
     launch("dev.simap.demo")
@@ -58,9 +58,9 @@ _cfg = {"app": None, "udid": None, "axe": None, "size": None, "timeout": 10.0, "
         "follow": True, "quiet": False, "shots": "shots", "tag": ""}
 
 
-def use(*, app=None, udid=None, size=None, timeout=None, settle=None, follow=None, quiet=None, shots=None):
+def use(*, app=None, udid=None, platform=None, size=None, timeout=None, settle=None, follow=None, quiet=None, shots=None):
     """기본값을 정한다. app은 launch()가 켤 앱, size는 좌표를 잰 화면 크기 (가로, 세로)."""
-    given = {"app": app, "udid": udid, "size": size, "timeout": timeout, "settle": settle,
+    given = {"app": app, "udid": udid, "platform": platform, "size": size, "timeout": timeout, "settle": settle,
              "follow": follow, "quiet": quiet, "shots": shots}
     _cfg.update({k: v for k, v in given.items() if v is not None})
 
@@ -86,10 +86,44 @@ def _axe() -> str:
     return found
 
 
+def _platform(app: str | None = None):
+    explicit = _cfg.get("platform") or os.environ.get("SIMAP_PLATFORM")
+    if explicit:
+        if explicit not in ("ios", "android", "web"):
+            raise SimError(f"모르는 플랫폼: {explicit}")
+        return explicit
+    device = _cfg.get("udid") or os.environ.get("SIMAP_UDID")
+    if device:
+        if device.startswith("web:"):
+            return "web"
+        try:
+            uuid.UUID(device)
+            return "ios"
+        except ValueError:
+            return "android"
+    app = app or _cfg.get("app") or ""
+    return "web" if "/" in app or ":" in app else "ios"
+
+
+def _backend():
+    return AndroidBackend() if _platform() == "android" else WebBackend()
+
+
 def _udid() -> str:
     if _cfg["udid"]:
         return _cfg["udid"]
     found = os.environ.get("SIMAP_UDID")
+    if not found and _platform() != "ios":
+        if _platform() == "android":
+            backend = AndroidBackend()
+            booted = [c[0] for line in _run(backend._cmd("devices")).splitlines()
+                      if len(c := line.split()) >= 2 and c[1] == "device"]
+        else:
+            backend = WebBackend()
+            booted = [d for d in PROFILES if backend._port(d) is not None]
+        if len(booted) != 1:
+            raise SimError("켜진 기기가 없거나 여럿입니다. SIMAP_UDID나 use(udid=...)로 하나를 정하세요")
+        found = booted[0]
     if not found:
         data = json.loads(_run(["xcrun", "simctl", "list", "devices", "booted", "-j"]))
         booted = [d["udid"] for items in data.get("devices", {}).values() for d in items if d.get("state") == "Booted"]
@@ -98,6 +132,8 @@ def _udid() -> str:
         if len(booted) > 1:
             raise SimError("켜진 시뮬레이터가 여럿입니다. SIMAP_UDID나 use(udid=...)로 하나를 정하세요")
         found = booted[0]
+    if found.startswith("avd:"):  # 이름으로 적은 에뮬레이터. 잠금과 조작이 같은 기기를 가리키게 시리얼로 바꾼다
+        found = AndroidBackend()._serial(found)
     _cfg["udid"] = found
     return found
 
@@ -124,6 +160,12 @@ def _run(cmd: list, *, timeout: float = 60, stdin: str | None = None) -> str:
 
 def elements() -> list[dict]:
     """지금 화면의 요소. 각 항목: type, id, label, value, x, y, w, h, enabled."""
+    if _platform() != "ios":
+        screen = _backend().screen(_udid())
+        _cfg["screen"] = (screen.w, screen.h)
+        _cfg["layers"] = []
+        _same_size()
+        return [asdict(e) for e in screen.elements]
     try:
         data = json.loads(_run([_axe(), "describe-ui", "--udid", _udid()], timeout=30))
     except ValueError:
@@ -312,12 +354,19 @@ def launch(app: str | None = None, settle: float = 1.0) -> None:
     app = app or _cfg["app"]
     if not app:
         raise SimError("켤 앱을 모릅니다. launch('번들ID')나 use(app='번들ID')")
-    _run(["xcrun", "simctl", "launch", "--terminate-running-process", _udid(), app])
+    if _platform(app) == "ios":
+        _run(["xcrun", "simctl", "launch", "--terminate-running-process", _udid(), app])
+    else:
+        _backend().launch(_udid(), app)
     _state["page"], _state["scrolled"] = None, 0
     time.sleep(settle)
 
 
 def terminate(app: str | None = None) -> None:
+    if _platform() != "ios":
+        _backend().terminate(_udid(), app or _cfg["app"])
+        time.sleep(_cfg["settle"])
+        return
     try:
         _run(["xcrun", "simctl", "terminate", _udid(), app or _cfg["app"]])
     except SimError:
@@ -325,6 +374,10 @@ def terminate(app: str | None = None) -> None:
 
 
 def _send_tap(x: float, y: float, hold: float | None = None, what: str = "") -> None:
+    if _platform() != "ios":
+        _backend().tap(_udid(), x, y, hold)
+        time.sleep(_cfg["settle"])
+        return
     cmd = [_axe(), "tap", "-x", f"{x:.1f}", "-y", f"{y:.1f}", "--udid", _udid()]
     if hold:
         cmd += ["--hold", f"{hold:g}"]
@@ -362,6 +415,10 @@ def _covered(els: list[dict], el: dict, x: float, y: float) -> bool:
     - el이 속한 층보다 뒤의 층(시트, 알림창)이 그 점을 덮고 있다. 시트의 빈 자리여도 덮인 것이다.
     - 목록에서 el보다 뒤에 나오는 요소가 그 점을 품고 el 안에 들어 있지 않다.
     """
+    if _platform() == "android":
+        return False  # UIAutomator에는 층 정보가 없어 목록 순서로 덮임을 판단하지 않는다.
+    if _platform() == "web":
+        return any(e["type"] == "Sheet" and _inside(e, x, y) for e in els[els.index(el) + 1:])
     boxes = _cfg.get("layers") or []
     if el.get("layer") is not None:
         for bx, by, bw, bh in boxes[el["layer"] + 1:]:
@@ -385,6 +442,8 @@ def _crowded(els: list[dict], el: dict, x: float, y: float) -> bool:
     내려서 제목 막대 밑으로 들어간 줄은 막대의 버튼에 가려진다. 막대의 버튼은 목록에서 앞에 나오므로
     뒤의 것이 덮는지만 봐서는 알 수 없다. el의 안쪽 글자나 그림은 el보다 뒤에 나오니 여기에 걸리지 않는다.
     """
+    if _platform() != "ios":
+        return False
     w, h = _screen_size()
     for other in els:
         if other is el:
@@ -396,6 +455,8 @@ def _crowded(els: list[dict], el: dict, x: float, y: float) -> bool:
 
 
 def _tab_top(els: list[dict]) -> float | None:
+    if _platform() != "ios":
+        return None
     _, h = _screen_size()
     tabs = [el["y"] for el in els if el["type"] == "RadioButton" and el["y"] > h * 0.75]
     return min(tabs) if tabs else None
@@ -413,7 +474,7 @@ def _reachable(els: list[dict], found: list[dict], *, room: bool = False) -> lis
         cx, cy = _center(el)
         if not (0 <= cx <= w and 0 <= cy <= h) or _covered(els, el, cx, cy) or _crowded(els, el, cx, cy):
             continue
-        if cy < h * 0.12 and el["y"] < h * 0.06:
+        if _platform() == "ios" and cy < h * 0.12 and el["y"] < h * 0.06:
             continue  # 위로 밀려 제목 막대 밑에 걸친 것. 잰 좌표가 아닌 자리로는 누르지 않는다
         if room and (cy > h * 0.88 or (tabs is not None and cy >= tabs)):
             continue
@@ -509,6 +570,10 @@ def long_press(x: float, y: float, seconds: float = 1.0, **sel) -> tuple[float, 
 
 
 def swipe(x1: float, y1: float, x2: float, y2: float, seconds: float = 0.3) -> None:
+    if _platform() != "ios":
+        _backend().swipe(_udid(), x1, y1, x2, y2, seconds)
+        time.sleep(_cfg["settle"])
+        return
     _screen_size()
     _run([_axe(), "swipe", "--start-x", f"{x1:.1f}", "--start-y", f"{y1:.1f}", "--end-x", f"{x2:.1f}",
           "--end-y", f"{y2:.1f}", "--duration", f"{seconds:g}", "--udid", _udid()], timeout=30 + seconds)
@@ -547,12 +612,20 @@ def _keystrokes(text: str) -> str:
 
 
 def type_text(text: str) -> None:
+    if _platform() != "ios":
+        _backend().type(_udid(), text)
+        time.sleep(_cfg["settle"])
+        return
     """커서가 있는 입력칸에 글자를 넣는다. 한글은 시뮬레이터 키보드에 한국어(두벌식)가 있어야 한다."""
     _run([_axe(), "type", "--stdin", "--udid", _udid()], stdin=_keystrokes(text), timeout=60)
     time.sleep(_cfg["settle"])
 
 
 def press_key(name: str) -> None:
+    if _platform() != "ios":
+        _backend().press(_udid(), name)
+        time.sleep(_cfg["settle"])
+        return
     """home, lock, enter, backspace, escape, tab."""
     if name in KEYS:
         _run([_axe(), "key", str(KEYS[name]), "--udid", _udid()], timeout=30)
@@ -567,6 +640,9 @@ def shot(name: str = "shot") -> str:
     """스크린샷을 shots 폴더에 남기고 경로를 돌려준다."""
     os.makedirs(_cfg["shots"], exist_ok=True)
     path = os.path.join(_cfg["shots"], f"{_cfg['tag']}{name}.png")
+    if _platform() != "ios":
+        _backend().screenshot(_udid(), path)
+        return path
     _run([_axe(), "screenshot", "--udid", _udid(), "--output", path], timeout=30)
     return path
 
@@ -837,7 +913,7 @@ def _device_lock() -> str | None:
     simap auto run이 돌린 것이면 simap이 이미 잡고 있으니 다시 잡지 않는다.
     """
     folder = os.path.join(os.path.expanduser("~"), ".simap", "locks")
-    path = os.path.join(folder, f"{_udid()}.lock")
+    path = os.path.join(folder, f"{re.sub(r'[^A-Za-z0-9_.-]', '_', _udid())}.lock")
     for _ in range(2):
         try:
             os.makedirs(folder, exist_ok=True)
@@ -1018,3 +1094,639 @@ def loop(once, *, until=None, times: int | None = None, minutes: float | None = 
 if __name__ == "__main__":
     print(__doc__)
     sys.exit(0)
+
+# 독립 실행용 사본. 파서와 CDP 동작은 backend_android/backend_web와 동등성 검사한다.
+import re
+import shlex
+import uuid
+import base64
+import socket
+import struct
+import urllib.request
+import urllib.error
+import xml.etree.ElementTree as ET
+from pathlib import Path
+from dataclasses import dataclass, asdict, replace
+
+@dataclass(frozen=True)
+class Element:
+    type: str
+    id: str | None
+    label: str | None
+    value: str | None
+    x: float
+    y: float
+    w: float
+    h: float
+    enabled: bool = True
+
+    @property
+    def center(self) -> tuple[float, float]:
+        return (self.x + self.w / 2, self.y + self.h / 2)
+
+    def to_dict(self) -> dict:
+        return asdict(self)
+
+
+@dataclass(frozen=True)
+class Screen:
+    w: float
+    h: float
+    elements: tuple[Element, ...]
+    app: str | None = None  # 앞에 떠 있는 앱의 이름. 모르면 None
+
+
+def _find(name, env, relative):
+    return os.environ.get(env) or shutil.which(name) or (str(p) if (p := Path.home() / 'Library/Android/sdk' / relative).is_file() else None)
+
+
+def _bounds(node):
+    nums = re.fullmatch(r'\[(-?\d+),(-?\d+)\]\[(-?\d+),(-?\d+)\]', node.get('bounds', ''))
+    if not nums:
+        return (0, 0, 0, 0)
+    x, y, right, bottom = map(int, nums.groups())
+    return x, y, right - x, bottom - y
+
+
+def parse_android_tree(xml_text: str) -> Screen:
+    start, end = xml_text.find('<hierarchy'), xml_text.rfind('</hierarchy>')
+    try:
+        if start < 0 or end < 0:
+            raise ValueError('hierarchy 없음')
+        root = ET.fromstring(xml_text[start:end + len('</hierarchy>')])
+    except (ET.ParseError, ValueError) as e:
+        raise SimError(f'Android 화면 XML을 읽지 못했습니다: {e}') from e
+    nodes = list(root.iter('node'))
+    elements, suppressed = [], set()
+    mapping = {'EditText': 'TextField', 'Button': 'Button', 'ImageButton': 'Button',
+               'Switch': 'Switch', 'ToggleButton': 'Switch', 'CheckBox': 'CheckBox',
+               'RadioButton': 'RadioButton', 'SeekBar': 'Slider', 'TextView': 'StaticText', 'ImageView': 'Image'}
+    for node in nodes:
+        if node in suppressed:
+            continue
+        a = node.attrib
+        kind = mapping.get(a.get('class', '').rsplit('.', 1)[-1], 'Other')
+        if a.get('password') == 'true':
+            kind = 'SecureTextField'
+        label = a.get('text') or a.get('content-desc') or None
+        if a.get('clickable') == 'true' and kind in ('Other', 'StaticText', 'Image'):
+            kind = 'Button' if kind != 'Other' else 'Cell'
+            if not label:
+                # 독립 조작/식별자가 없는 글자만 부모에 합쳐 같은 탭 대상의 중복을 없앤다.
+                children = [c for c in node.iter('node') if c is not node and c.get('text') and not c.get('resource-id') and c.get('clickable') != 'true' and c.get('class', '').endswith('TextView')]
+                label = ' '.join(c.get('text') for c in children) or None
+                suppressed.update(children)
+        value = a.get('text', '') if kind in ('TextField', 'SecureTextField') else None
+        if kind in ('Switch', 'CheckBox', 'RadioButton'):
+            value = '1' if a.get('checked') == 'true' else '0'
+        ident = a.get('resource-id', '').split(':id/')[-1] or None
+        x, y, w, h = _bounds(node)
+        if w > 0 and h > 0 and (ident or label or value is not None):
+            elements.append(Element(kind, ident, label, value, x, y, w, h, a.get('enabled', 'true') == 'true'))
+    _, _, w, h = _bounds(nodes[0]) if nodes else (0, 0, 0, 0)
+    return Screen(w, h, tuple(elements), next((n.get('package') for n in nodes if n.get('package')), None))
+
+
+class AndroidBackend:
+    def __init__(self, adb=None, emulator=None):
+        self._adb = adb or _find('adb', 'SIMAP_ADB', 'platform-tools/adb')
+        self._emulator = emulator or _find('emulator', 'SIMAP_EMULATOR', 'emulator/emulator')
+
+    def _cmd(self, *args):
+        if not self._adb:
+            raise SimError('adb를 찾을 수 없습니다. SIMAP_ADB를 지정하세요')
+        return [self._adb, *args]
+
+    def _serial(self, udid):
+        if not udid.startswith('avd:'):
+            return udid
+        for d in self.devices():
+            if d['booted'] and d['name'] == udid[4:]:
+                return d['udid']
+        raise SimError(f'켜진 AVD가 없습니다: {udid}')
+
+    def _shell(self, udid, *args):
+        return _run(self._cmd('-s', self._serial(udid), 'shell', shlex.join(map(str, args))))
+
+    def devices(self):
+        if not self._adb:
+            return []
+        out = []
+        for line in _run(self._cmd('devices', '-l')).splitlines():
+            cols = line.split()
+            if len(cols) < 2 or cols[1] != 'device':
+                continue
+            serial = cols[0]
+            name = self._shell(serial, 'getprop', 'ro.product.model').strip()
+            if serial.startswith('emulator-'):
+                try:
+                    name = _run(self._cmd('-s', serial, 'emu', 'avd', 'name')).splitlines()[0]
+                except SimError:
+                    name = self._shell(serial, 'getprop', 'ro.boot.qemu.avd_name').strip() or name
+            version = self._shell(serial, 'getprop', 'ro.build.version.release').strip()
+            out.append(dict(udid=serial, name=name, os=f'Android {version}', booted=True, platform='android'))
+        if self._emulator:
+            for name in _run([self._emulator, '-list-avds']).splitlines():
+                if name and not any(d['name'] == name for d in out):
+                    out.append(dict(udid='avd:' + name, name=name, os='Android', booted=False, platform='android'))
+        return out
+
+
+
+
+    def launch(self, udid, bundle):
+        self.terminate(udid, bundle)
+        raw = self._shell(udid, 'cmd', 'package', 'resolve-activity', '--brief', '-a', 'android.intent.action.MAIN', '-c', 'android.intent.category.LAUNCHER', bundle)
+        component = next((s.strip() for s in raw.splitlines() if re.fullmatch(r'[\w.]+/[\w.$]+', s.strip())), None)
+        if not component:
+            raise SimError(f'실행할 LAUNCHER가 없습니다: {bundle}')
+        result = self._shell(udid, 'am', 'start', '-W', '-n', component)
+        if 'Error:' in result or 'Exception' in result:
+            raise SimError(f'앱 실행 실패: {result.strip()}')
+
+    def terminate(self, udid, bundle):
+        self._shell(udid, 'am', 'force-stop', bundle)
+
+    def screen(self, udid):
+        serial = self._serial(udid)
+        for attempt in range(3):
+            try:
+                try:
+                    raw = _run(self._cmd('-s', serial, 'exec-out', 'uiautomator', 'dump', '/dev/tty'))
+                    screen = parse_android_tree(raw)
+                except SimError:
+                    remote = '/sdcard/simap-' + uuid.uuid4().hex + '.xml'
+                    try:
+                        self._shell(serial, 'uiautomator', 'dump', remote)
+                        raw = self._shell(serial, 'cat', remote)
+                        screen = parse_android_tree(raw)
+                    finally:
+                        self._shell(serial, 'rm', '-f', remote)
+                # 대화상자가 떠 있으면 맨 위 노드가 그 창 크기라, 화면 크기는 기기에 묻는다
+                sizes = re.findall(r'(\d+)x(\d+)', self._shell(serial, 'wm', 'size'))
+                if sizes:  # 해상도를 바꿔 둔 기기는 마지막 줄(Override size)이 지금 크기다
+                    w, h = int(sizes[-1][0]), int(sizes[-1][1])
+                    if re.search(r'<hierarchy[^>]*rotation="[13]"', raw):
+                        w, h = h, w
+                    screen = replace(screen, w=w, h=h)
+                return screen
+            except SimError:
+                if attempt == 2:
+                    raise
+                time.sleep(.25)
+
+    def screenshot(self, udid, path):
+        try:
+            proc = subprocess.run(self._cmd('-s', self._serial(udid), 'exec-out', 'screencap', '-p'), capture_output=True, timeout=30)
+        except (OSError, subprocess.TimeoutExpired) as e:
+            raise SimError(f'Android 스크린샷 명령 실패: {e}') from e
+        if proc.returncode or not proc.stdout.startswith(b'\x89PNG\r\n\x1a\n'):
+            raise SimError('Android 스크린샷을 PNG로 받지 못했습니다')
+        try:
+            Path(path).write_bytes(proc.stdout)
+        except OSError as e:
+            raise SimError(f'스크린샷 저장 실패: {e}') from e
+
+    def tap(self, udid, x, y, hold=None):
+        if hold:
+            self.swipe(udid, x, y, x, y, hold)
+        else:
+            self._shell(udid, 'input', 'tap', round(x), round(y))
+
+    def swipe(self, udid, x1, y1, x2, y2, seconds):
+        self._shell(udid, 'input', 'swipe', round(x1), round(y1), round(x2), round(y2), round(seconds * 1000))
+
+    def type(self, udid, text):
+        if not text.isascii():
+            raise SimError('Android 비ASCII 입력은 아직 지원하지 않습니다')
+        # 한 글자씩 보내면 input text의 %s 치환이 리터럴 "%s"를 훼손하지 않는다.
+        for char in text:
+            if char in '\n\t':
+                self.press(udid, 'enter' if char == '\n' else 'tab')
+            elif ord(char) < 32 or ord(char) == 127:
+                raise SimError('지원하지 않는 ASCII 제어 문자입니다')
+            else:
+                self._shell(udid, 'input', 'text', '%s' if char == ' ' else char)
+
+    def press(self, udid, button):
+        keys = dict(home=3, back=4, recent=187, lock=26, enter=66, escape=111, backspace=67, tab=61)
+        if button not in keys:
+            raise SimError(f'Android에서 지원하지 않는 버튼입니다: {button}')
+        self._shell(udid, 'input', 'keyevent', keys[button])
+
+
+
+HOME = Path.home() / ".simap" / "web"
+PROFILES = {
+    "web:desktop": {"name": "웹 브라우저 (데스크톱)", "w": 1280, "h": 800, "mobile": False},
+    "web:mobile": {"name": "웹 브라우저 (모바일)", "w": 390, "h": 844, "mobile": True},
+}
+MOBILE_UA = ("Mozilla/5.0 (iPhone; CPU iPhone OS 17_0 like Mac OS X) AppleWebKit/605.1.15 "
+             "(KHTML, like Gecko) Version/17.0 Mobile/15E148 Safari/604.1")
+WEB_KEYS = {  # press 스텝의 이름 → (key, code, 가상 키코드, 글자)
+    "enter": ("Enter", "Enter", 13, "\r"),
+    "escape": ("Escape", "Escape", 27, ""),
+    "backspace": ("Backspace", "Backspace", 8, ""),
+    "tab": ("Tab", "Tab", 9, ""),
+}
+
+# 화면의 요소를 simap의 요소 모양으로 뽑는다. 문서 순서대로, 화면 밖에 있어도 자리가 있으면 넣는다.
+READ_JS = r"""
+(() => {
+  const out = [];
+  const seen = new Set();
+  const text = (s) => (s || "").replace(/\s+/g, " ").trim().slice(0, 120);
+  const shown = (el) => {
+    const st = getComputedStyle(el);
+    return st.visibility !== "hidden" && st.display !== "none" && Number(st.opacity) > 0.01;
+  };
+  const kind = (el) => {
+    const tag = el.tagName.toLowerCase();
+    const role = (el.getAttribute("role") || "").toLowerCase();
+    const type = (el.getAttribute("type") || "").toLowerCase();
+    if (tag === "dialog" || role === "dialog" || role === "alertdialog") return "Sheet";
+    if (role === "tab" || role === "radio" || (tag === "input" && type === "radio")) return "RadioButton";
+    if (role === "switch") return "Switch";
+    if (role === "checkbox" || (tag === "input" && type === "checkbox")) return "CheckBox";
+    if (tag === "input" && type === "range") return "Slider";
+    if (tag === "input" && type === "password") return "SecureTextField";
+    if (tag === "input" && ["button", "submit", "reset", "image"].includes(type)) return "Button";
+    if (tag === "input" && type !== "hidden") return "TextField";
+    if (tag === "textarea" || el.isContentEditable) return "TextField";
+    if (tag === "button" || role === "button" || tag === "summary" || tag === "select") return "Button";
+    if (tag === "a" && el.hasAttribute("href")) return "Link";
+    if (role === "link") return "Link";
+    if (/^h[1-6]$/.test(tag) || role === "heading") return "Heading";
+    if (tag === "img" || role === "img") return "Image";
+    return null;
+  };
+  const labelOf = (el, k) => {
+    const aria = el.getAttribute("aria-label");
+    if (aria) return text(aria);
+    const by = el.getAttribute("aria-labelledby");
+    if (by) {
+      const t = text(by.split(/\s+/).map((i) => (document.getElementById(i) || {}).innerText || "").join(" "));
+      if (t) return t;
+    }
+    if (["TextField", "SecureTextField", "CheckBox", "RadioButton", "Switch", "Slider"].includes(k) && el.labels && el.labels.length)
+      return text(el.labels[0].innerText);
+    if (k === "TextField" || k === "SecureTextField") return text(el.getAttribute("placeholder") || el.getAttribute("title"));
+    if (k === "Sheet") {
+      const h = el.querySelector("h1,h2,h3,[role=heading]");
+      return text(h ? h.innerText : el.getAttribute("title"));
+    }
+    if (k === "Image") return text(el.getAttribute("alt") || el.getAttribute("title"));
+    if (el.tagName === "INPUT") return text(el.value || el.getAttribute("title"));
+    if (el.tagName === "SELECT") return text(el.getAttribute("title") || el.name);
+    return text(el.innerText || el.getAttribute("title") || el.getAttribute("alt"));
+  };
+  const valueOf = (el, k) => {
+    if (k === "RadioButton") return (el.checked || el.getAttribute("aria-selected") === "true" || el.getAttribute("aria-checked") === "true") ? "1" : "0";
+    if (k === "CheckBox" || k === "Switch") return (el.checked || el.getAttribute("aria-checked") === "true") ? "1" : "0";
+    if (k === "TextField" || k === "Slider") return el.isContentEditable ? text(el.innerText) : String(el.value ?? "");
+    if (k === "SecureTextField") return el.value ? "•".repeat(el.value.length) : "";
+    if (el.tagName === "SELECT") return text((el.selectedOptions[0] || {}).innerText);
+    const pressed = el.getAttribute("aria-pressed");
+    if (pressed) return pressed === "true" ? "1" : "0";
+    return null;
+  };
+  const push = (el, k, label, value) => {
+    const r = el.getBoundingClientRect();
+    if (r.width < 1 || r.height < 1 || !shown(el)) return;
+    const id = el.getAttribute("data-testid") || el.id || el.getAttribute("name") || null;
+    if (!id && !label && (value === null || value === "")) return;
+    const enabled = !(el.disabled || el.getAttribute("aria-disabled") === "true" || el.closest("[inert]"));
+    out.push({type: k, id, label: label || null, value, x: r.x, y: r.y, w: r.width, h: r.height, enabled});
+  };
+  const inControl = (el) => el.closest("button,a[href],[role=button],[role=link],[role=tab],summary,h1,h2,h3,h4,h5,h6,[role=heading],select,label");
+  const walk = (root) => {
+    for (const el of root.querySelectorAll("*")) {
+      if (seen.has(el)) continue;
+      seen.add(el);
+      const tag = el.tagName.toLowerCase();
+      if (["script", "style", "noscript", "template", "option", "head", "meta", "link", "title"].includes(tag)) continue;
+      const k = kind(el);
+      if (k) {
+        push(el, k, labelOf(el, k), valueOf(el, k));
+      } else {
+        // 글자만 있는 요소: 버튼·링크·제목 안의 글자는 그 요소가 이미 대표한다
+        const own = text([...el.childNodes].filter((n) => n.nodeType === 3).map((n) => n.nodeValue).join(" "));
+        if (own && !inControl(el)) push(el, "StaticText", own, null);
+        else if (!own && (el.id || el.getAttribute("data-testid")) && !el.children.length) push(el, "Other", null, null);
+      }
+      if (el.shadowRoot) walk(el.shadowRoot);
+    }
+  };
+  walk(document);
+  return JSON.stringify({w: innerWidth, h: innerHeight, app: location.host || location.href, url: location.href,
+                         title: document.title, ready: document.readyState, elements: out});
+})()
+"""
+
+
+def find_chrome() -> str | None:
+    env = os.environ.get("SIMAP_CHROME")
+    if env:
+        return env if Path(env).exists() else None
+    for path in ("/Applications/Google Chrome.app/Contents/MacOS/Google Chrome",
+                 "/Applications/Chromium.app/Contents/MacOS/Chromium",
+                 "/Applications/Microsoft Edge.app/Contents/MacOS/Microsoft Edge"):
+        if Path(path).exists():
+            return path
+    for name in ("google-chrome", "chromium", "chromium-browser", "chrome"):
+        found = shutil.which(name)
+        if found:
+            return found
+    return None
+
+
+def parse_web_tree(data: dict) -> Screen:
+    """페이지에서 뽑아 온 요소 목록을 Screen으로 바꾼다."""
+    elements, seen = [], set()
+    for e in data.get("elements") or []:
+        el = Element(
+            type=str(e.get("type") or "Other"),
+            id=e.get("id") or None,
+            label=e.get("label") or None,
+            value=None if e.get("value") is None else str(e.get("value")),
+            x=round(float(e.get("x", 0)), 1), y=round(float(e.get("y", 0)), 1),
+            w=round(float(e.get("w", 0)), 1), h=round(float(e.get("h", 0)), 1),
+            enabled=bool(e.get("enabled", True)),
+        )
+        if el.w > 0 and el.h > 0 and el not in seen:
+            seen.add(el)
+            elements.append(el)
+    return Screen(w=float(data.get("w") or 0), h=float(data.get("h") or 0), elements=tuple(elements),
+                  app=data.get("app") or None)
+
+
+def normalize_url(url: str) -> str:
+    url = str(url).strip()
+    if not url:
+        raise SimError("열 주소가 비어 있습니다")
+    if "://" not in url and not url.startswith("about:"):
+        local = url.startswith(("localhost", "127.0.0.1", "[::1]"))
+        url = ("http://" if local else "https://") + url
+    return url
+
+
+class _Socket:
+    """CDP용 최소 WebSocket 클라이언트. 글자 프레임만 주고받는다."""
+
+    def __init__(self, url: str, timeout: float = 30):
+        if not url.startswith("ws://"):
+            raise SimError(f"브라우저의 연결 주소가 이상합니다: {url}")
+        host_port, _, path = url[5:].partition("/")
+        host, _, port = host_port.partition(":")
+        try:
+            self.sock = socket.create_connection((host, int(port or 80)), timeout=timeout)
+        except OSError as e:
+            raise SimError(f"브라우저에 연결하지 못했습니다: {e}") from e
+        key = base64.b64encode(os.urandom(16)).decode()
+        self.sock.sendall((f"GET /{path} HTTP/1.1\r\nHost: {host_port}\r\nUpgrade: websocket\r\nConnection: Upgrade\r\n"
+                           f"Sec-WebSocket-Key: {key}\r\nSec-WebSocket-Version: 13\r\n\r\n").encode())
+        head = b""
+        while b"\r\n\r\n" not in head:
+            chunk = self.sock.recv(4096)
+            if not chunk:
+                raise SimError("브라우저가 연결을 끊었습니다")
+            head += chunk
+        if b" 101 " not in head.split(b"\r\n", 1)[0]:
+            raise SimError("브라우저가 연결을 받아 주지 않았습니다. 다른 도구가 이 탭을 붙잡고 있을 수 있습니다")
+        self.buf = head.split(b"\r\n\r\n", 1)[1]
+        self.next_id = 0
+
+    def close(self):
+        try:
+            self.sock.close()
+        except OSError:
+            pass
+
+    def _send(self, text: str):
+        data = text.encode()
+        mask = os.urandom(4)
+        n = len(data)
+        head = bytes([0x81]) + (bytes([0x80 | n]) if n < 126 else
+                                bytes([0x80 | 126]) + struct.pack(">H", n) if n < 65536 else
+                                bytes([0x80 | 127]) + struct.pack(">Q", n))
+        self.sock.sendall(head + mask + bytes(b ^ mask[i % 4] for i, b in enumerate(data)))
+
+    def _read(self, n: int) -> bytes:
+        while len(self.buf) < n:
+            chunk = self.sock.recv(65536)
+            if not chunk:
+                raise SimError("브라우저가 연결을 끊었습니다")
+            self.buf += chunk
+        out, self.buf = self.buf[:n], self.buf[n:]
+        return out
+
+    def _recv(self) -> str:
+        parts = []
+        while True:
+            b1, b2 = self._read(2)
+            op, n = b1 & 0x0F, b2 & 0x7F
+            if n == 126:
+                n = struct.unpack(">H", self._read(2))[0]
+            elif n == 127:
+                n = struct.unpack(">Q", self._read(8))[0]
+            mask = self._read(4) if b2 & 0x80 else None
+            data = self._read(n)
+            if mask:
+                data = bytes(b ^ mask[i % 4] for i, b in enumerate(data))
+            if op == 0x8:
+                raise SimError("브라우저가 연결을 닫았습니다")
+            if op in (0x9, 0xA):  # ping, pong
+                continue
+            parts.append(data)
+            if b1 & 0x80:
+                return b"".join(parts).decode("utf-8", "replace")
+
+    def call(self, method: str, **params) -> dict:
+        self.next_id += 1
+        mine = self.next_id
+        self._send(json.dumps({"id": mine, "method": method, "params": params}))
+        while True:
+            try:
+                msg = json.loads(self._recv())
+            except socket.timeout as e:
+                raise SimError(f"브라우저가 제때 답하지 않았습니다 ({method}). 알림창이 떠 있으면 닫으세요") from e
+            if msg.get("id") != mine:
+                continue  # 다른 명령의 답이나 이벤트
+            if "error" in msg:
+                raise SimError(f"브라우저 명령이 실패했습니다 ({method}): {msg['error'].get('message')}")
+            return msg.get("result") or {}
+
+
+class WebBackend:
+    def __init__(self, chrome: str | None = None, home: Path | None = None):
+        self._chrome = chrome or find_chrome()
+        self._home = Path(home) if home else HOME
+
+    # 브라우저 찾기와 켜기
+    def _profile(self, udid: str) -> dict:
+        if udid not in PROFILES:
+            raise SimError(f"'{udid}' 브라우저는 없습니다. 쓸 수 있는 것: {', '.join(PROFILES)}")
+        return PROFILES[udid]
+
+    def _state_file(self, udid: str) -> Path:
+        return self._home / f"{udid.split(':', 1)[1]}.json"
+
+    def _port(self, udid: str) -> int | None:
+        """이 브라우저가 켜져 있으면 그 디버깅 포트."""
+        try:
+            port = int(json.loads(self._state_file(udid).read_text(encoding="utf-8"))["port"])
+            self._http(port, "/json/version", timeout=2)
+            return port
+        except (OSError, ValueError, KeyError, TypeError, SimError):
+            return None
+
+    @staticmethod
+    def _http(port: int, path: str, timeout: float = 5, method: str = "GET"):
+        req = urllib.request.Request(f"http://127.0.0.1:{port}{path}", method=method)
+        try:
+            with urllib.request.urlopen(req, timeout=timeout) as r:
+                return json.loads(r.read().decode() or "null")
+        except (urllib.error.URLError, OSError, ValueError) as e:
+            raise SimError(f"브라우저가 답하지 않습니다: {e}") from e
+
+    def devices(self) -> list[dict]:
+        if not self._chrome:
+            return []
+        return [{"udid": udid, "name": p["name"], "os": f"Chrome {p['w']}×{p['h']}", "booted": self._port(udid) is not None}
+                for udid, p in PROFILES.items()]
+
+
+
+    def _page(self, udid: str) -> _Socket:
+        """이 브라우저의 맨 앞 탭에 붙는다. 붙을 때마다 화면 크기를 프로필에 맞춘다."""
+        profile = self._profile(udid)
+        port = self._port(udid)
+        if port is None:
+            raise SimError(f"{profile['name']}가 켜져 있지 않습니다. `simap boot {udid}`로 켜세요")
+        pages = [t for t in self._http(port, "/json/list") if t.get("type") == "page"]
+        if not pages:
+            pages = [self._http(port, "/json/new?about:blank", method="PUT")]
+        sock = _Socket(pages[0]["webSocketDebuggerUrl"])
+        try:
+            sock.call("Emulation.setDeviceMetricsOverride", width=profile["w"], height=profile["h"],
+                      deviceScaleFactor=0, mobile=profile["mobile"])
+        except SimError:
+            sock.close()
+            raise
+        return sock
+
+    def _eval(self, page: _Socket, expression: str):
+        result = page.call("Runtime.evaluate", expression=expression, returnByValue=True, awaitPromise=True)
+        if result.get("exceptionDetails"):
+            detail = result["exceptionDetails"]
+            raise SimError(f"페이지에서 스크립트가 실패했습니다: {(detail.get('exception') or {}).get('description') or detail.get('text')}")
+        return (result.get("result") or {}).get("value")
+
+    # 앱(= 주소)
+
+
+    def launch(self, udid: str, bundle: str) -> None:
+        url = normalize_url(bundle)
+        # 새 탭으로 열린 것이 남아 있으면 다음 실행이 다른 탭에서 시작한다. 맨 앞 탭 하나만 남긴다
+        port = self._port(udid)
+        if port is not None:
+            for tab in [t for t in self._http(port, "/json/list") if t.get("type") == "page"][1:]:
+                try:
+                    self._http(port, f"/json/close/{tab['id']}")
+                except SimError:
+                    pass
+        page = self._page(udid)
+        try:
+            result = page.call("Page.navigate", url=url)
+            if result.get("errorText"):
+                raise SimError(f"{url} 을(를) 열지 못했습니다: {result['errorText']}")
+            deadline = time.monotonic() + 30
+            while time.monotonic() < deadline:
+                if self._eval(page, "document.readyState") == "complete":
+                    return
+                time.sleep(0.1)
+            raise SimError(f"{url} 이(가) 30초 안에 다 열리지 않았습니다")
+        finally:
+            page.close()
+
+    def terminate(self, udid: str, bundle: str) -> None:
+        try:
+            page = self._page(udid)
+        except SimError:
+            return
+        try:
+            page.call("Page.navigate", url="about:blank")
+        finally:
+            page.close()
+
+    # 화면
+    def screen(self, udid: str) -> Screen:
+        page = self._page(udid)
+        try:
+            return parse_web_tree(json.loads(self._eval(page, READ_JS)))
+        finally:
+            page.close()
+
+    def screenshot(self, udid: str, path: str) -> None:
+        page = self._page(udid)
+        try:
+            data = page.call("Page.captureScreenshot", format="png").get("data") or ""
+        finally:
+            page.close()
+        try:
+            Path(path).write_bytes(base64.b64decode(data))
+        except (OSError, ValueError) as e:
+            raise SimError(f"스크린샷을 저장하지 못했습니다: {e}") from e
+
+    # 입력
+    def tap(self, udid: str, x: float, y: float, hold: float | None = None) -> None:
+        page = self._page(udid)
+        try:
+            common = {"x": float(x), "y": float(y), "button": "left", "clickCount": 1}
+            page.call("Input.dispatchMouseEvent", type="mouseMoved", x=float(x), y=float(y))
+            page.call("Input.dispatchMouseEvent", type="mousePressed", **common)
+            if hold:
+                time.sleep(hold)
+            page.call("Input.dispatchMouseEvent", type="mouseReleased", **common)
+        finally:
+            page.close()
+
+    def swipe(self, udid: str, x1: float, y1: float, x2: float, y2: float, seconds: float) -> None:
+        """손가락을 미는 것과 같은 방향으로 내용을 굴린다(위로 밀면 아래쪽 내용이 올라온다)."""
+        page = self._page(udid)
+        try:
+            page.call("Input.dispatchMouseEvent", type="mouseWheel", x=float(x1), y=float(y1),
+                      deltaX=float(x1 - x2), deltaY=float(y1 - y2))
+            time.sleep(0.3)  # 부드럽게 굴러가는 페이지가 멈출 틈
+        finally:
+            page.close()
+
+    def type(self, udid: str, text: str) -> None:
+        page = self._page(udid)
+        try:
+            page.call("Input.insertText", text=text)
+        finally:
+            page.close()
+
+    def press(self, udid: str, button: str) -> None:
+        page = self._page(udid)
+        try:
+            if button in WEB_KEYS:
+                key, code, vk, text = WEB_KEYS[button]
+                common = {"key": key, "code": code, "windowsVirtualKeyCode": vk, "nativeVirtualKeyCode": vk}
+                page.call("Input.dispatchKeyEvent", type="keyDown" if not text else "rawKeyDown", **common)
+                if text:
+                    page.call("Input.dispatchKeyEvent", type="char", text=text, **common)
+                page.call("Input.dispatchKeyEvent", type="keyUp", **common)
+            elif button == "back":
+                self._eval(page, "history.back()")
+                time.sleep(0.3)
+            elif button == "reload":
+                page.call("Page.reload")
+                time.sleep(0.3)
+            elif button == "home":
+                self._eval(page, "scrollTo(0, 0)")
+            else:
+                raise SimError(f"브라우저에서 누를 수 있는 것: {', '.join((*WEB_KEYS, 'back', 'reload', 'home'))}")
+        finally:
+            page.close()

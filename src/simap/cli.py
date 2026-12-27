@@ -398,6 +398,20 @@ def cmd_boot(args, ws, backend):
     return 0
 
 
+def cmd_shutdown(args, ws, backend):
+    device = loopmod.resolve_device(backend, args.device)
+    if not device["booted"]:
+        print(f"{device['name']} ({device['os']}) 이미 꺼져 있음")
+    else:
+        holder = loopmod.DeviceLock(device["udid"], "").holder()
+        if holder:
+            raise SimapError(f"이 기기에서 '{holder.get('owner')}'이(가) 실행 중입니다. 먼저 멈추세요")
+        backend.shutdown(device["udid"])
+        print(f"{device['name']} ({device['os']}) 꺼짐")
+    _result(device={**device, "booted": False})
+    return 0
+
+
 def cmd_install(args, ws, backend):
     device = loopmod.resolve_device(backend, args.device)
     bundle = backend.install(device["udid"], args.app)
@@ -1033,7 +1047,7 @@ def _add_rule_options(p, *, editing: bool = False, schedulable: bool = True):
     p.add_argument("--max-minutes", type=float, metavar="분", help="이 시간이 지나면 새 회차를 시작하지 않음")
     p.add_argument("--pause", type=float, metavar="초", help="한 회차가 끝난 뒤 쉬는 시간")
     p.add_argument("--keep-going", action="store_true", help="회차가 실패해도 다음 회차로 넘어감 (기본: 첫 실패에 멈춤)")
-    p.add_argument("--device", metavar="기기", help="시뮬레이터 이름이나 UDID (기본: 켜져 있는 기기)")
+    p.add_argument("--device", metavar="기기", help="기기 이름이나 ID. 예: UDID, emulator-5554, web:desktop (기본: 켜져 있는 기기, 여럿이면 SIMAP_DEVICE)")
     if schedulable:
         p.add_argument("--at", metavar="시각", help="예약: 한 번. '09:00'(다음에 오는 그 시각)이나 '2026-12-24 09:00'")
         p.add_argument("--daily", metavar="시:분", help="예약: 매일 이 시각")
@@ -1064,7 +1078,7 @@ class _Parser(argparse.ArgumentParser):
 def build_parser() -> argparse.ArgumentParser:
     p = _Parser(
         prog="simap",
-        description="iOS 시뮬레이터에서 탭·스와이프를 스크립트로 반복 실행합니다.",
+        description="iOS 시뮬레이터, 안드로이드 에뮬레이터, 웹 브라우저에서 탭·스와이프를 스크립트로 반복 실행합니다.",
         epilog="처음이라면: simap setup → simap ui\n에이전트가 쓴다면: simap guide (어느 명령에나 --json을 붙이면 결과가 JSON 한 줄로 나옵니다)",
         formatter_class=argparse.RawDescriptionHelpFormatter,
     )
@@ -1086,9 +1100,10 @@ def build_parser() -> argparse.ArgumentParser:
         "--port", type=int, default=8765
     )
     sub.choices["ui"].add_argument("--no-open", action="store_true", help="브라우저를 자동으로 열지 않음")
-    add("devices", cmd_devices, "시뮬레이터 목록").add_argument("--booted", action="store_true", help="켜진 기기만")
-    add("boot", cmd_boot, "시뮬레이터 켜기").add_argument("device", metavar="기기")
-    sp = add("install", cmd_install, "시뮬레이터에 앱(.app) 설치")
+    add("devices", cmd_devices, "기기 목록 (시뮬레이터, 에뮬레이터, 브라우저)").add_argument("--booted", action="store_true", help="켜진 기기만")
+    add("boot", cmd_boot, "기기 켜기 (에뮬레이터는 avd:이름, 브라우저는 web:desktop)").add_argument("device", metavar="기기")
+    add("shutdown", cmd_shutdown, "기기 끄기 (브라우저는 simap이 연 창을 닫음)").add_argument("device", metavar="기기")
+    sp = add("install", cmd_install, "기기에 앱 설치 (.app, 안드로이드는 .apk)")
     sp.add_argument("app", metavar="앱경로")
     sp.add_argument("--device", metavar="기기")
     sp.add_argument("--launch", action="store_true", help="설치한 뒤 바로 실행")

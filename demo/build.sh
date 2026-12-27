@@ -4,7 +4,7 @@ set -euo pipefail
 cd "$(dirname "$0")"
 
 ARCH=$(uname -m)
-rm -rf build && mkdir -p build
+mkdir -p build && rm -rf build/*.app  # 안드로이드 데모(build/SimapPad.apk)는 남긴다
 
 # build_app 번들이름 소스파일 번들ID 표시이름
 build_app() {
