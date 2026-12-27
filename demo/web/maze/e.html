@@ -1,0 +1,27 @@
+<!--
+정답지: 홈과 a~e, 총 6페이지. 홈→a→c→e 깊이 3.
+각 페이지 h1, 홈 링크, 도장 찍기(stamp-button), 도장: N(stamp-count).
+종료: 도장 1회 → 도장: 1. 페이지 진입 시 0으로 초기화.
+name-input 입력 → save-name 저장 → saved-name에 저장됨: 값.
+-->
+<!doctype html>
+<html lang="ko">
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width,initial-scale=1" />
+  <title>Simap 미로</title>
+  <link rel="stylesheet" href="site.css" />
+  <h1>미로: e</h1>
+  <a href="index.html">홈으로</a>
+  <nav>
+    <p><a href="b.html">b 페이지</a></p>
+  </nav>
+  <button id="stamp-button">도장 찍기</button>
+  <p id="stamp-count">도장: 0</p>
+  <label>
+    이름
+    <input id="name-input" />
+  </label>
+  <button id="save-name">저장</button>
+  <p id="saved-name">저장됨:</p>
+  <script src="site.js"></script>
+</html>

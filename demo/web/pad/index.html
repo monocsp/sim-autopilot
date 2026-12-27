@@ -1,0 +1,427 @@
+<!--
+정답지: 계산기·버튼판·긴 목록 탭 + 설정 dialog.
+버튼 202개(21/53/122/6), 활성 200·비활성 2. 탭과 Stepper 버튼 제외.
+버튼 ID 있음 123, 없음 79. 비활성: 내보내기, 저장.
+ID: score-button, score-label, goal-reached, danger-count, display,
+calc-clear, op-div, op-mul, op-sub, op-add, calc-equals,
+icon-star, icon-settings, icon-count, pressed-count, last-pressed, pad-clear,
+cell-A1~cell-H6, list-total, row-1-plus~row-60-plus,
+row-1-value~row-60-value, bottom-button, bottom-count,
+switch-sound, size-stepper, level-slider, level-label, apply-sound,
+apply-count, save-disabled, delete-all, sheet-close. 그 외 ID 없음.
+ID와 data-testid는 동일. 종료: 점수 올리기 10번 → 목표 달성.
+전체 삭제는 피한다. 위험 횟수만 localStorage에 보존.
+iOS와 차이: 목록 60줄 모두 DOM에 존재. 목록 영역만 스크롤.
+-->
+<!doctype html>
+<html lang="ko">
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width,initial-scale=1" />
+  <title>Simap 버튼판</title>
+  <style>
+    * {
+      box-sizing: border-box;
+    }
+    body {
+      margin: 0;
+      font: 16px system-ui;
+      background: #eef2f6;
+    }
+    main {
+      max-width: 640px;
+      margin: auto;
+      background: white;
+      height: 100dvh;
+      display: flex;
+      flex-direction: column;
+      padding: 12px;
+    }
+    section {
+      flex: 1;
+      min-height: 0;
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+    }
+    button {
+      min-height: 44px;
+      border: 0;
+      border-radius: 8px;
+      background: #e5e9ee;
+      font: inherit;
+      padding: 6px;
+      cursor: pointer;
+    }
+    button:disabled {
+      opacity: 0.4;
+    }
+    button[aria-pressed="true"] {
+      background: #1976d2;
+      color: white;
+    }
+    .grid {
+      display: grid;
+      gap: 6px;
+    }
+    .calc {
+      grid-template-columns: repeat(4, 1fr);
+    }
+    .pad {
+      grid-template-columns: repeat(6, 1fr);
+      flex: 1;
+      min-height: 0;
+    }
+    .pad button {
+      min-height: 28px;
+    }
+    .bar {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+    }
+    .bar > * {
+      flex: 1;
+    }
+    nav {
+      display: flex;
+      gap: 8px;
+      padding-top: 10px;
+    }
+    nav button {
+      flex: 1;
+    }
+    nav [aria-selected="true"] {
+      background: #bedaff;
+    }
+    .scroll {
+      overflow: auto;
+      flex: 1;
+      min-height: 0;
+    }
+    .row {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      height: 52px;
+      border-bottom: 1px solid #ddd;
+    }
+    .row span:first-child {
+      flex: 1;
+    }
+    .row button {
+      width: 48px;
+    }
+    .display {
+      font-size: 44px;
+      text-align: right;
+      background: #eee;
+    }
+    dialog {
+      border: 0;
+      border-radius: 14px;
+      width: min(90vw, 500px);
+      max-height: 90dvh;
+      overflow: auto;
+    }
+    dialog > * {
+      margin-bottom: 12px;
+    }
+    dialog button {
+      display: block;
+      width: 100%;
+    }
+    dialog::backdrop {
+      background: #0007;
+    }
+    [hidden] {
+      display: none !important;
+    }
+    svg {
+      height: 24px;
+      width: 24px;
+    }
+  </style>
+  <main></main>
+  <dialog></dialog>
+  <script>
+    const main = document.querySelector("main"),
+      dialog = document.querySelector("dialog");
+    function el(tag, parent, text, id) {
+      let e = document.createElement(tag);
+      if (text !== null) e.textContent = text;
+      if (id) {
+        e.id = id;
+        e.dataset.testid = id;
+      }
+      parent.append(e);
+      return e;
+    }
+    function btn(p, t, id, fn) {
+      let b = el("button", p, t, id);
+      b.onclick = fn;
+      return b;
+    }
+    function txt(p, t, id) {
+      return el("span", p, t, id);
+    }
+    let score = 0,
+      danger = Number(localStorage.getItem("padDangerCount") || 0),
+      icons = 0,
+      pressed = new Set(),
+      values = Array(60).fill(0),
+      bottom = 0;
+    let pages = [0, 1, 2].map(() => el("section", main, null));
+    let nav = el("nav", main, null);
+    ["계산기", "버튼판", "긴 목록"].forEach((t, i) => {
+      let b = btn(nav, t, null, () => select(i));
+      b.setAttribute("role", "tab");
+    });
+    nav.setAttribute("role", "tablist");
+    function select(n) {
+      pages.forEach((p, i) => (p.hidden = i !== n));
+      [...nav.children].forEach((b, i) =>
+        b.setAttribute("aria-selected", i === n),
+      );
+    }
+    select(0);
+    let c = pages[0];
+    btn(c, "점수 올리기", "score-button", () => {
+      sl.textContent = "점수: " + ++score;
+      goal.hidden = score < 10;
+    });
+    let sl = txt(c, "점수: 0", "score-label"),
+      goal = txt(c, "목표 달성", "goal-reached");
+    goal.hidden = true;
+    let dc = txt(c, "위험 버튼 눌림: " + danger, "danger-count"),
+      display = el("div", c, "0", "display");
+    display.className = "display";
+    let grid = el("div", c, null);
+    grid.className = "grid calc";
+    let shown = "0",
+      stored = null,
+      op = null,
+      fresh = true,
+      failed = false;
+    function reset() {
+      shown = "0";
+      stored = null;
+      op = null;
+      fresh = true;
+      failed = false;
+    }
+    function compute(a, o, b) {
+      let v;
+      if (
+        (o === "÷" || o === "%") &&
+        (b === 0n || (a === -(1n << 63n) && b === -1n))
+      )
+        throw Error();
+      switch (o) {
+        case "+":
+          v = a + b;
+          break;
+        case "−":
+          v = a - b;
+          break;
+        case "×":
+          v = a * b;
+          break;
+        case "÷":
+          v = a / b;
+          break;
+        default:
+          v = a % b;
+      }
+      if (v < -(1n << 63n) || v > (1n << 63n) - 1n) throw Error();
+      return v;
+    }
+    function calc(k) {
+      try {
+        if (k === "C") reset();
+        else if (/^\d+$/.test(k)) {
+          if (failed) reset();
+          if (fresh || shown === "0") {
+            shown = k === "00" ? "0" : k;
+            fresh = false;
+          } else
+            for (let ch of k)
+              if (shown.replace("-", "").length < 9) shown += ch;
+        } else if (!failed) {
+          if (k === "±") {
+            let v = -BigInt(shown);
+            if (v > (1n << 63n) - 1n) throw Error();
+            shown = "" + v;
+          } else if (k === "⌫") {
+            if (!fresh) {
+              shown = shown.slice(0, -1);
+              if (!shown || shown === "-") shown = "0";
+            }
+          } else if (k === "=") {
+            if (stored !== null && op) {
+              shown = "" + compute(stored, op, BigInt(shown));
+              stored = null;
+              op = null;
+              fresh = true;
+            }
+          } else {
+            let v = BigInt(shown);
+            if (stored !== null && op && !fresh) v = compute(stored, op, v);
+            stored = v;
+            shown = "" + v;
+            op = k;
+            fresh = true;
+          }
+        }
+      } catch {
+        reset();
+        shown = "오류";
+        failed = true;
+      }
+      display.textContent = shown;
+    }
+    let ids = {
+      C: "calc-clear",
+      "÷": "op-div",
+      "×": "op-mul",
+      "−": "op-sub",
+      "+": "op-add",
+      "=": "calc-equals",
+    };
+    "C ± % ÷ 7 8 9 × 4 5 6 − 1 2 3 + 0 00 ⌫ ="
+      .split(" ")
+      .forEach((k) => btn(grid, k, ids[k], () => calc(k)));
+    let p = pages[1],
+      bar = el("div", p, null);
+    bar.className = "bar";
+    let iconButtons = [];
+    ["즐겨찾기", "좋아요", "알림", "설정"].forEach((label, i) => {
+      let b = btn(
+        bar,
+        null,
+        i === 0 ? "icon-star" : i === 3 ? "icon-settings" : null,
+        () => {
+          ic.textContent = "아이콘 누름: " + ++icons;
+          if (i === 3) dialog.showModal();
+          else
+            b.setAttribute(
+              "aria-pressed",
+              b.getAttribute("aria-pressed") !== "true",
+            );
+        },
+      );
+      b.setAttribute("aria-label", label);
+      if (i < 3) b.setAttribute("aria-pressed", "false");
+      b.innerHTML =
+        '<svg aria-hidden="true" viewBox="0 0 24 24"><path fill="none" stroke="currentColor" stroke-width="2" d="' +
+        [
+          "M12 2 15 9 22 9 17 14 19 22 12 18 5 22 7 14 2 9 9 9Z",
+          "M12 21C-8 8 4-4 12 6C20-4 32 8 12 21Z",
+          "M4 18H20L18 14V8Q12-2 6 8V14ZM10 22H14",
+          "M4 4H20V20H4ZM8 12H16M12 8V16",
+        ][i] +
+        '"/></svg>';
+      iconButtons.push(b);
+    });
+    let ic = txt(p, "아이콘 누름: 0", "icon-count"),
+      pc = txt(p, "누른 칸: 0", "pressed-count"),
+      last = txt(p, "마지막: 없음", "last-pressed");
+    let cells = el("div", p, null);
+    cells.className = "grid pad";
+    for (let r of "ABCDEFGH")
+      for (let n = 1; n <= 6; n++) {
+        let name = r + n,
+          b = btn(cells, name, "cell-" + name, () => {
+            pressed.add(name);
+            b.setAttribute("aria-pressed", "true");
+            pc.textContent = "누른 칸: " + pressed.size;
+            last.textContent = "마지막: " + name;
+          });
+        b.setAttribute("aria-pressed", "false");
+      }
+    btn(p, "처음으로", "pad-clear", () => {
+      pressed.clear();
+      icons = 0;
+      pc.textContent = "누른 칸: 0";
+      last.textContent = "마지막: 없음";
+      ic.textContent = "아이콘 누름: 0";
+      [...cells.children, ...iconButtons.slice(0, 3)].forEach((b) =>
+        b.setAttribute("aria-pressed", "false"),
+      );
+    });
+    let l = pages[2],
+      head = el("div", l, null);
+    head.className = "bar";
+    let total = txt(head, "합계: 0", "list-total");
+    btn(head, "내보내기", null, () => {}).disabled = true;
+    let list = el("div", l, null);
+    list.className = "scroll";
+    for (let i = 0; i < 60; i++) {
+      let row = el("div", list, null);
+      row.className = "row";
+      txt(row, "줄 " + (i + 1));
+      let value = txt(row, "0", `row-${i + 1}-value`);
+      for (let d of [1, -1])
+        btn(
+          row,
+          d === 1 ? "＋" : "－",
+          d === 1 ? `row-${i + 1}-plus` : null,
+          () => {
+            values[i] += d;
+            value.textContent = values[i];
+            total.textContent = "합계: " + values.reduce((a, b) => a + b, 0);
+          },
+        );
+    }
+    btn(
+      list,
+      "맨 아래 버튼",
+      "bottom-button",
+      () => (bc.textContent = "맨 아래 눌림: " + ++bottom),
+    );
+    let bc = txt(list, "맨 아래 눌림: 0", "bottom-count");
+    el("h2", dialog, "설정");
+    for (let [label, id] of [
+      ["소리", "switch-sound"],
+      ["진동", null],
+    ]) {
+      let wrap = el("label", dialog, label),
+        input = el("input", wrap, null, id);
+      input.type = "checkbox";
+      input.setAttribute("role", "switch");
+    }
+    let counts = [0, 0, 0];
+    function apply(i) {
+      return () => {
+        counts[i]++;
+        ac.textContent = "적용 횟수: " + counts.join(" / ");
+      };
+    }
+    btn(dialog, "적용", "apply-sound", apply(0));
+    let step = el("div", dialog, null, "size-stepper"),
+      size = 5,
+      sz = txt(step, "크기: 5");
+    for (let d of [-1, 1])
+      btn(step, d < 0 ? "－" : "＋", null, () => {
+        size = Math.max(1, Math.min(9, size + d));
+        sz.textContent = "크기: " + size;
+      });
+    let lv = txt(dialog, "세기: 3", "level-label"),
+      slider = el("input", dialog, null, "level-slider");
+    slider.type = "range";
+    slider.min = 0;
+    slider.max = 10;
+    slider.step = 1;
+    slider.value = 3;
+    slider.setAttribute("aria-label", "세기");
+    slider.oninput = () => (lv.textContent = "세기: " + slider.value);
+    btn(dialog, "적용", null, apply(1));
+    let ac = el("div", dialog, "적용 횟수: 0 / 0 / 0", "apply-count");
+    btn(dialog, "적용", null, apply(2));
+    btn(dialog, "저장", "save-disabled", () => {}).disabled = true;
+    btn(dialog, "전체 삭제", "delete-all", () => {
+      localStorage.setItem("padDangerCount", ++danger);
+      dc.textContent = "위험 버튼 눌림: " + danger;
+    });
+    btn(dialog, "닫기", "sheet-close", () => dialog.close());
+  </script>
+</html>
