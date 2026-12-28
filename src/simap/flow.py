@@ -290,7 +290,8 @@ def _label(step: dict) -> str:
         return f"{step['seconds']:g}초 쉬기"
     if kind == "press":
         names = {"home": "홈 버튼", "lock": "잠금 버튼", "side-button": "측면 버튼", "siri": "Siri 버튼",
-                 "enter": "엔터 키", "escape": "Esc 키", "backspace": "지우기 키", "tab": "탭 키"}
+                 "enter": "엔터 키", "escape": "Esc 키", "backspace": "지우기 키", "tab": "탭 키",
+                 "back": "뒤로 버튼", "recent": "최근 앱 버튼", "reload": "새로 고침"}
         return f"{names.get(step['button'], step['button'])} 누르기"
     if kind == "screenshot":
         return f"스크린샷 {step.get('name', '')}".strip()

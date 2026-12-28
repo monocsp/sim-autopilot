@@ -712,3 +712,10 @@ def test_load_flow_스텝_오류에_파일_이름과_스텝_번호가_들어간�
 def test_Flow_기본값():
     flow = Flow(name="f")
     assert (flow.steps, flow.app, flow.timeout) == ([], None, 10.0)
+
+
+def test_안드로이드와_웹의_버튼도_우리말_이름으로_보인다():
+    from simap.flow import label as step_label
+
+    assert step_label({"do": "press", "button": "back"}) == "뒤로 버튼 누르기"
+    assert step_label({"do": "press", "button": "reload"}) == "새로 고침 누르기"
